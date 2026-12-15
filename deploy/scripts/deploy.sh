@@ -54,7 +54,7 @@ sudo -u "${APP_USER}" bash -c "
   source '${ENV_FILE}'
   set +a
   cd '${SOURCE_DIR}/backend'
-  '${VENV_DIR}/bin/alembic' upgrade head
+  '${VENV_DIR}/bin/python' -m alembic upgrade head
 "
 
 echo "==> [5/7] Building frontend production assets..."

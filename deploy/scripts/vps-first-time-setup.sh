@@ -124,7 +124,7 @@ sudo -u "${APP_USER}" bash -c "
   source '${ENV_FILE}'
   set +a
   cd '${SOURCE_DIR}/backend'
-  '${VENV_DIR}/bin/alembic' upgrade head
+  '${VENV_DIR}/bin/python' -m alembic upgrade head
 "
 
 echo "==> [7/8] Building frontend production bundle (same-origin /api/v1)..."
