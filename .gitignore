@@ -60,3 +60,17 @@ pgdata/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Internal AI collaboration
+.ai-bridge/
+GEMINI.md
+PROJECT_CONTEXT_HANDOFF.md
+
+# Client drafts and design references
+Draft/
+Investigation/
+frontend/reference/
+inspire/
+
+# Accidental empty file
+1`
