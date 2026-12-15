@@ -1,0 +1,1068 @@
+import { Fragment, type FormEvent, type KeyboardEvent, useEffect, useMemo, useState } from 'react'
+import { ApiError } from '../../api/client'
+import {
+  createLeadComment,
+  deleteLeadService,
+  listLeadActivities,
+  listLeadServices,
+  updateLead,
+} from '../../api/leads'
+import {
+  LEAD_STATUSES,
+  type Lead,
+  type LeadServiceItem,
+  type LeadStatus,
+  type LeadTimelineItem,
+  type LeadUpdate,
+  type SortOrder,
+  type TimelineEntryType,
+} from '../../types/lead'
+import {
+  formatDisplayDateTime,
+  isFollowUpOverdue,
+  localInputToUtcIso,
+  utcIsoToLocalInput,
+} from '../../utils/datetime'
+import { getErrorMessage } from '../../utils/errors'
+import { EmptyState } from '../common/EmptyState'
+import {
+  ActivityIcon,
+  ArchiveIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CommentIcon,
+  LayersIcon,
+  LockIcon,
+  PanelRightIcon,
+  PlusIcon,
+  RefreshIcon,
+  TemplateIcon,
+  TrashIcon,
+} from '../common/Icons'
+import { PermissionBadge, StatusBadge } from '../common/StatusBadge'
+import { AddServiceModal } from '../modals/AddServiceModal'
+
+interface ActivityConsolePaneProps {
+  organizationId: string
+  lead: Lead
+  ownerName: string
+  serviceTypeSuggestions?: string[]
+  onLeadUpdated: (updated: Lead) => void
+  onServiceAdded?: () => void
+  onLeadNotFound?: (leadId: string) => void
+  onOpenDetailsDrawer?: () => void
+  compactHeader?: boolean
+}
+
+type ConsoleTab = TimelineEntryType | 'services'
+
+const TIMELINE_PAGE_SIZE = 50
+
+const CONSOLE_TAB_OPTIONS: ReadonlyArray<{
+  value: ConsoleTab
+  label: string
+  Icon: typeof LayersIcon
+}> = [
+  { value: 'all', label: 'All', Icon: LayersIcon },
+  { value: 'comment', label: 'Comments', Icon: CommentIcon },
+  { value: 'activity', label: 'Activity', Icon: ActivityIcon },
+  { value: 'services', label: 'Services', Icon: TemplateIcon },
+]
+
+function StatusFollowUpBar({
+  organizationId,
+  lead,
+  onSuccess,
+  onLeadNotFound,
+}: {
+  organizationId: string
+  lead: Lead
+  onSuccess: (updated: Lead) => void
+  onLeadNotFound?: (leadId: string) => void
+}) {
+  const [statusDraft, setStatusDraft] = useState<LeadStatus>(lead.status)
+  const [followUpDraft, setFollowUpDraft] = useState<string>(() =>
+    utcIsoToLocalInput(lead.next_follow_up),
+  )
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const canEdit = lead.current_user_permission !== 'VIEW'
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canEdit || isSaving) return
+    setError(null)
+    setNotice(null)
+
+    const payload: LeadUpdate = {}
+    if (statusDraft !== lead.status) {
+      payload.status = statusDraft
+    }
+
+    const nextIso = localInputToUtcIso(followUpDraft)
+    if (followUpDraft.trim() !== '' && nextIso === null) {
+      setError('Please enter a valid follow-up date and time.')
+      return
+    }
+
+    const originalLocal = utcIsoToLocalInput(lead.next_follow_up)
+    if (followUpDraft !== originalLocal) {
+      payload.next_follow_up = nextIso
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setNotice('No status or follow-up changes to save.')
+      return
+    }
+
+    setIsSaving(true)
+    try {
+      const updated = await updateLead(organizationId, lead.id, payload)
+      setNotice('Status / follow-up updated.')
+      onSuccess(updated)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        onLeadNotFound?.(lead.id)
+      }
+      setError(getErrorMessage(err, 'Failed to update status or follow-up.'))
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  if (!canEdit) {
+    return (
+      <div className="px-5 py-3 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12px] text-[#4B5563]">
+        <LockIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+        <span>Status and follow-up controls are locked for view-only access.</span>
+      </div>
+    )
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      aria-label="Update lead status and next follow-up"
+      className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2"
+    >
+      <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
+        <div className="min-w-[115px] flex-1">
+          <label
+            htmlFor="te-lead-status-select"
+            className="block text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563] mb-1"
+          >
+            Lead Status
+          </label>
+          <select
+            id="te-lead-status-select"
+            name="status"
+            value={statusDraft}
+            onChange={(e) => {
+              setStatusDraft(e.target.value as LeadStatus)
+              setError(null)
+              setNotice(null)
+            }}
+            disabled={isSaving}
+            className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
+          >
+            {LEAD_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="min-w-[170px] flex-[1.35]">
+          <div className="flex items-center justify-between mb-1 gap-1">
+            <label
+              htmlFor="te-next-followup-input"
+              className="block text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563] truncate"
+            >
+              Next Follow Up
+            </label>
+            {followUpDraft && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowUpDraft('')
+                  setError(null)
+                  setNotice(null)
+                }}
+                disabled={isSaving}
+                className="text-[11px] font-semibold text-[#0A66FF] hover:text-[#111827] hover:underline cursor-pointer shrink-0"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <input
+            id="te-next-followup-input"
+            name="next_follow_up"
+            type="datetime-local"
+            value={followUpDraft}
+            onChange={(e) => {
+              setFollowUpDraft(e.target.value)
+              setError(null)
+              setNotice(null)
+            }}
+            disabled={isSaving}
+            className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSaving}
+          aria-label="Update status and follow-up"
+          className="te-btn ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          {isSaving ? 'Updating...' : 'Update Status'}
+        </button>
+      </div>
+
+      {(error || notice) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`text-[12px] ${error ? 'text-[#B91C1C]' : 'text-[#15803D]'}`}
+        >
+          {error ?? notice}
+        </div>
+      )}
+    </form>
+  )
+}
+
+function CommentComposer({
+  organizationId,
+  lead,
+  onCommentPosted,
+  onLeadNotFound,
+}: {
+  organizationId: string
+  lead: Lead
+  onCommentPosted: (created: LeadTimelineItem) => void
+  onLeadNotFound?: (leadId: string) => void
+}) {
+  const [content, setContent] = useState('')
+  const [isPosting, setIsPosting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const isArchived = lead.archived_at !== null
+  const isViewOnly = lead.current_user_permission === 'VIEW'
+
+  async function submitComment() {
+    if (isArchived || isViewOnly || isPosting) return
+    const trimmed = content.trim()
+    if (!trimmed) {
+      setError('Please enter a comment before posting.')
+      return
+    }
+    if (trimmed.length > 5000) {
+      setError('Comment cannot exceed 5,000 characters.')
+      return
+    }
+
+    setError(null)
+    setIsPosting(true)
+    try {
+      const created = await createLeadComment(organizationId, lead.id, { content: trimmed })
+      setContent('')
+      onCommentPosted(created)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        onLeadNotFound?.(lead.id)
+      }
+      setError(getErrorMessage(err, 'Unable to post comment.'))
+    } finally {
+      setIsPosting(false)
+    }
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitComment()
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      void submitComment()
+    }
+  }
+
+  if (isArchived) {
+    return (
+      <div className="px-5 py-3.5 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12.5px] text-[#4B5563]">
+        <ArchiveIcon className="h-4 w-4 shrink-0 text-[#6B7280]" />
+        <span>This lead is archived. Restore it to post new comments.</span>
+      </div>
+    )
+  }
+
+  if (isViewOnly) {
+    return (
+      <div className="px-5 py-3.5 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12.5px] text-[#4B5563]">
+        <LockIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+        <span>View-only permission — commenting is disabled on this lead.</span>
+      </div>
+    )
+  }
+
+  return (
+    <form
+      onSubmit={handleFormSubmit}
+      aria-label="Post lead comment"
+      className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <label
+          htmlFor="te-comment-composer"
+          className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563]"
+        >
+          New Comment
+        </label>
+        {content.length > 4500 && (
+          <span className="text-[11px] tabular-nums text-[#6B7280]">
+            {content.trim().length}/5000
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
+        <textarea
+          id="te-comment-composer"
+          name="content"
+          rows={2}
+          maxLength={5000}
+          value={content}
+          onChange={(e) => {
+            setContent(e.target.value)
+            if (error) setError(null)
+          }}
+          onKeyDown={handleKeyDown}
+          disabled={isPosting}
+          placeholder="Add a call summary or note... (Ctrl/Cmd + Enter to post)"
+          aria-invalid={error ? 'true' : undefined}
+          className={`te-input flex-1 min-w-[180px] min-h-[54px] max-h-[160px] resize-y rounded-lg border bg-[#F8FAFC] focus:bg-white px-3 py-2 text-[12.5px] leading-snug text-[#111827] placeholder:text-[#6B7280] transition-colors ${
+            error ? 'border-[#DC2626]' : 'border-[#E5E7EB]'
+          }`}
+        />
+        <button
+          type="submit"
+          disabled={isPosting}
+          className="te-btn ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          {isPosting ? 'Posting...' : 'Post Comment'}
+        </button>
+      </div>
+
+      {error && (
+        <div role="status" aria-live="polite" className="text-[12px] text-[#B91C1C]">
+          {error}
+        </div>
+      )}
+    </form>
+  )
+}
+
+export function ActivityConsolePane({
+  organizationId,
+  lead,
+  ownerName,
+  serviceTypeSuggestions = [],
+  onLeadUpdated,
+  onServiceAdded,
+  onLeadNotFound,
+  onOpenDetailsDrawer,
+  compactHeader = false,
+}: ActivityConsolePaneProps) {
+  const [activeTab, setActiveTab] = useState<ConsoleTab>('all')
+  const [sortOrder, setSortOrder] = useState<SortOrder>('desc')
+  const [page, setPage] = useState(1)
+  const [refreshNonce, setRefreshNonce] = useState(0)
+  const [servicesNonce, setServicesNonce] = useState(0)
+  const [isAddServiceOpen, setIsAddServiceOpen] = useState(false)
+  const [confirmDeleteServiceId, setConfirmDeleteServiceId] = useState<string | null>(null)
+  const [deletingServiceId, setDeletingServiceId] = useState<string | null>(null)
+  const [deleteServiceError, setDeleteServiceError] = useState<string | null>(null)
+
+  const [timelineState, setTimelineState] = useState<{
+    key: string
+    items: LeadTimelineItem[]
+    total: number
+    error: string | null
+  }>({
+    key: '',
+    items: [],
+    total: 0,
+    error: null,
+  })
+
+  const [servicesState, setServicesState] = useState<{
+    key: string
+    items: LeadServiceItem[]
+    total: number
+    error: string | null
+  }>({
+    key: '',
+    items: [],
+    total: 0,
+    error: null,
+  })
+
+  const entryType: TimelineEntryType = activeTab === 'services' ? 'all' : activeTab
+
+  const queryKey = useMemo(
+    () =>
+      JSON.stringify([organizationId, lead.id, entryType, sortOrder, page, refreshNonce]),
+    [organizationId, lead.id, entryType, sortOrder, page, refreshNonce],
+  )
+
+  const servicesQueryKey = useMemo(
+    () => JSON.stringify([organizationId, lead.id, servicesNonce]),
+    [organizationId, lead.id, servicesNonce],
+  )
+
+  const isLoading = timelineState.key !== queryKey
+  const error = timelineState.key === queryKey ? timelineState.error : null
+  const isServicesLoading = activeTab === 'services' && servicesState.key !== servicesQueryKey
+  const servicesError = servicesState.key === servicesQueryKey ? servicesState.error : null
+
+  useEffect(() => {
+    if (activeTab === 'services') return
+    const controller = new AbortController()
+
+    listLeadActivities(
+      organizationId,
+      lead.id,
+      {
+        page,
+        page_size: TIMELINE_PAGE_SIZE,
+        entry_type: entryType,
+        sort_order: sortOrder,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setTimelineState({
+          key: queryKey,
+          items: res.items,
+          total: res.total,
+          error: null,
+        })
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        if (err instanceof ApiError && err.status === 404) {
+          onLeadNotFound?.(lead.id)
+        }
+        setTimelineState((prev) => ({
+          key: queryKey,
+          items: prev.items,
+          total: prev.total,
+          error: getErrorMessage(err, 'Unable to load activity feed.'),
+        }))
+      })
+
+    return () => controller.abort()
+  }, [activeTab, organizationId, lead.id, entryType, sortOrder, page, queryKey, onLeadNotFound])
+
+  useEffect(() => {
+    if (activeTab !== 'services') return
+    const controller = new AbortController()
+
+    listLeadServices(organizationId, lead.id, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setServicesState({
+          key: servicesQueryKey,
+          items: res.items,
+          total: res.total,
+          error: null,
+        })
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        if (err instanceof ApiError && err.status === 404) {
+          onLeadNotFound?.(lead.id)
+        }
+        setServicesState((prev) => ({
+          key: servicesQueryKey,
+          items: prev.items,
+          total: prev.total,
+          error: getErrorMessage(err, 'Unable to load services & courses.'),
+        }))
+      })
+
+    return () => controller.abort()
+  }, [activeTab, organizationId, lead.id, servicesQueryKey, onLeadNotFound])
+
+  const leadName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
+  const isOverdue = !lead.archived_at && isFollowUpOverdue(lead.next_follow_up)
+  const totalPages = Math.max(1, Math.ceil(timelineState.total / TIMELINE_PAGE_SIZE))
+  const canEdit = lead.current_user_permission !== 'VIEW'
+  const isArchived = lead.archived_at !== null
+
+  function handleTabChange(nextTab: ConsoleTab) {
+    setActiveTab(nextTab)
+    setPage(1)
+  }
+
+  function handleSortToggle() {
+    setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+    setPage(1)
+  }
+
+  function handleCommentPosted(created: LeadTimelineItem) {
+    if (activeTab === 'activity' || activeTab === 'services') {
+      setActiveTab('all')
+    }
+    setPage(1)
+    setRefreshNonce((n) => n + 1)
+    if (sortOrder === 'desc' && page === 1 && activeTab !== 'activity') {
+      setTimelineState((prev) => ({
+        ...prev,
+        items: [created, ...prev.items.filter((item) => item.id !== created.id)],
+        total: prev.total + 1,
+        error: null,
+      }))
+    }
+  }
+
+  function handleStatusFollowUpUpdated(updated: Lead) {
+    onLeadUpdated(updated)
+    setPage(1)
+    setRefreshNonce((n) => n + 1)
+  }
+
+  function handleServiceAdded(created: LeadServiceItem) {
+    setServicesState((prev) => ({
+      key: servicesQueryKey,
+      items: [created, ...prev.items.filter((item) => item.id !== created.id)],
+      total: prev.total + 1,
+      error: null,
+    }))
+    setServicesNonce((n) => n + 1)
+    setRefreshNonce((n) => n + 1)
+    onServiceAdded?.()
+  }
+
+  async function handleConfirmDeleteService(serviceId: string) {
+    if (deletingServiceId || !canEdit || isArchived) return
+    setDeleteServiceError(null)
+    setDeletingServiceId(serviceId)
+    try {
+      await deleteLeadService(organizationId, lead.id, serviceId)
+      setConfirmDeleteServiceId(null)
+      setServicesState((prev) => ({
+        key: servicesQueryKey,
+        items: prev.items.filter((item) => item.id !== serviceId),
+        total: Math.max(0, prev.total - 1),
+        error: null,
+      }))
+      setServicesNonce((n) => n + 1)
+      setRefreshNonce((n) => n + 1)
+      onServiceAdded?.()
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        onLeadNotFound?.(lead.id)
+      }
+      setDeleteServiceError(getErrorMessage(err, 'Failed to remove service or product.'))
+    } finally {
+      setDeletingServiceId(null)
+    }
+  }
+
+  return (
+    <main
+      aria-label="Lead Activity and Follow-Up Workspace"
+      className="flex-1 min-w-0 lg:min-w-[320px] xl:min-w-[360px] flex flex-col min-h-0 bg-[#F6F7F8]"
+    >
+      <div className="bg-white border-b border-[#E5E7EB] px-4 xl:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        {!compactHeader && (
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-[17px] font-semibold tracking-[-0.02em] text-[#111827] truncate">
+                {leadName}
+              </h1>
+              <StatusBadge status={lead.status} />
+              {lead.current_user_permission && (
+                <PermissionBadge permission={lead.current_user_permission} />
+              )}
+              {lead.archived_at && (
+                <span className="rounded-md border border-[#E5E7EB] bg-[#F3F4F6] px-2 py-0.5 text-[11px] font-medium text-[#4B5563]">
+                  Archived
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-[12.5px] text-[#4B5563]">
+              Owner: {ownerName}
+              {' · '}
+              <span className={isOverdue ? 'font-semibold text-[#B91C1C]' : ''}>
+                Next Follow-Up:{' '}
+                {lead.next_follow_up ? formatDisplayDateTime(lead.next_follow_up) : 'Unscheduled'}
+              </span>
+            </p>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+          {onOpenDetailsDrawer && (
+            <button
+              type="button"
+              onClick={onOpenDetailsDrawer}
+              className="te-btn inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12px] font-semibold text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+            >
+              <PanelRightIcon className="h-3.5 w-3.5 text-[#4B5563]" />
+              Details
+            </button>
+          )}
+          <div
+            role="group"
+            aria-label="Workspace sections"
+            className="inline-flex flex-wrap items-center rounded-lg border border-[#E5E7EB] bg-[#F6F7F8] p-0.5 gap-0.5"
+          >
+            {CONSOLE_TAB_OPTIONS.map((option) => {
+              const active = activeTab === option.value
+              const TabIcon = option.Icon
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleTabChange(option.value)}
+                  className={`te-btn inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] text-white shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95'
+                      : 'text-[#4B5563] hover:text-[#111827] hover:bg-white/70'
+                  }`}
+                >
+                  <TabIcon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      active ? 'text-white' : 'text-[#6B7280]'
+                    }`}
+                  />
+                  <span>{option.label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {activeTab !== 'services' && (
+            <button
+              type="button"
+              onClick={handleSortToggle}
+              className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {sortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() =>
+              activeTab === 'services'
+                ? setServicesNonce((n) => n + 1)
+                : setRefreshNonce((n) => n + 1)
+            }
+            aria-label={activeTab === 'services' ? 'Refresh services' : 'Refresh timeline'}
+            title={activeTab === 'services' ? 'Refresh services' : 'Refresh timeline'}
+            className="te-btn rounded-lg border border-[#E5E7EB] bg-white p-1.5 text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] transition-colors cursor-pointer"
+          >
+            <RefreshIcon
+              className={`h-3.5 w-3.5 ${
+                (activeTab === 'services' ? isServicesLoading : isLoading) ? 'animate-spin' : ''
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto te-scroll-pane px-4 sm:px-5 py-4 space-y-2.5">
+        {activeTab === 'services' ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-[13.5px] font-semibold text-[#111827]">
+                  Services &amp; Courses
+                </h2>
+                <span className="rounded-full border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#4B5563]">
+                  {servicesState.total}
+                </span>
+              </div>
+
+              {canEdit && !isArchived && (
+                <button
+                  type="button"
+                  onClick={() => setIsAddServiceOpen(true)}
+                  aria-label="Add services or products"
+                  title="Add services or products"
+                  className="te-btn h-8 w-8 rounded-full flex items-center justify-center bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 text-white transition-all cursor-pointer shrink-0"
+                >
+                  <PlusIcon className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {isServicesLoading && servicesState.items.length === 0 ? (
+              <div
+                className="rounded-xl border border-[#E5E7EB] bg-white p-4 space-y-2.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] animate-pulse"
+                aria-busy="true"
+                aria-label="Loading services"
+              >
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-4 py-2 border-b last:border-b-0 border-[#EEF1F4]"
+                  >
+                    <div className="h-3.5 w-1/3 rounded bg-[#EEF1F4]" />
+                    <div className="h-3 w-1/4 rounded bg-[#EEF1F4]" />
+                  </div>
+                ))}
+              </div>
+            ) : servicesError && servicesState.items.length === 0 ? (
+              <EmptyState
+                title="Could not load services"
+                description={servicesError}
+                actionLabel="Retry"
+                onAction={() => setServicesNonce((n) => n + 1)}
+              />
+            ) : servicesState.items.length === 0 ? (
+              <EmptyState
+                title="No services or courses yet"
+                description={
+                  canEdit && !isArchived
+                    ? 'Click the + button above to add a service, course, or product for this lead.'
+                    : 'No services or products have been assigned to this lead yet.'
+                }
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {servicesError && (
+                  <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#B91C1C] flex items-center justify-between gap-2">
+                    <span>{servicesError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setServicesNonce((n) => n + 1)}
+                      className="font-semibold underline cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {deleteServiceError && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#B91C1C]"
+                  >
+                    {deleteServiceError}
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.03)] overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="border-b border-[#E5E7EB] bg-[#F8FAFC]">
+                          <th
+                            scope="col"
+                            className="px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563]"
+                          >
+                            Service / Course
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563] whitespace-nowrap"
+                          >
+                            Added By
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563] whitespace-nowrap"
+                          >
+                            Date
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563] text-right whitespace-nowrap"
+                          >
+                            Action
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EEF1F4]">
+                        {servicesState.items.map((svc, idx) => {
+                          const isConfirmingDelete = confirmDeleteServiceId === svc.id
+                          const isDeleting = deletingServiceId === svc.id
+                          return (
+                            <Fragment key={svc.id}>
+                              <tr className="hover:bg-[#F8FAFC] transition-colors">
+                                <td className="px-3.5 py-3 align-middle">
+                                  <div className="flex items-center gap-2.5 min-w-[140px]">
+                                    <span
+                                      className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] shrink-0"
+                                      aria-hidden="true"
+                                    >
+                                      <LayersIcon className="h-3.5 w-3.5" />
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="text-[13px] font-semibold text-[#111827] break-words">
+                                        {svc.service_name}
+                                      </span>
+                                      {idx === 0 && (
+                                        <span className="inline-flex items-center rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0A66FF] whitespace-nowrap">
+                                          Latest
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-3 py-3 align-middle text-[12.5px] text-[#4B5563] whitespace-nowrap">
+                                  {svc.added_by_name ?? '—'}
+                                </td>
+                                <td className="px-3 py-3 align-middle text-[12px] tabular-nums text-[#6B7280] whitespace-nowrap">
+                                  {formatDisplayDateTime(svc.created_at)}
+                                </td>
+                                <td className="px-3.5 py-3 align-middle text-right whitespace-nowrap">
+                                  {canEdit && !isArchived ? (
+                                    !isConfirmingDelete ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDeleteServiceError(null)
+                                          setConfirmDeleteServiceId(svc.id)
+                                        }}
+                                        disabled={deletingServiceId !== null}
+                                        aria-label={`Remove ${svc.service_name}`}
+                                        title="Remove service"
+                                        className="te-btn inline-flex items-center justify-center rounded-lg border border-transparent p-1.5 text-[#6B7280] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C] disabled:opacity-50 transition-colors cursor-pointer"
+                                      >
+                                        <TrashIcon className="h-3.5 w-3.5" />
+                                      </button>
+                                    ) : (
+                                      <span className="text-[11px] font-medium text-[#B91C1C]">
+                                        Confirm
+                                      </span>
+                                    )
+                                  ) : (
+                                    <span className="text-[12px] text-[#9CA3AF]">—</span>
+                                  )}
+                                </td>
+                              </tr>
+
+                              {isConfirmingDelete && (
+                                <tr>
+                                  <td colSpan={4} className="bg-[#FEF2F2] px-3.5 py-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[12px] font-medium text-[#991B1B]">
+                                        Remove &ldquo;{svc.service_name}&rdquo; from this lead?
+                                      </span>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={isDeleting}
+                                          onClick={() => {
+                                            setDeleteServiceError(null)
+                                            setConfirmDeleteServiceId(null)
+                                          }}
+                                          className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#111827] hover:bg-[#F8FAFC] cursor-pointer"
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isDeleting}
+                                          onClick={() => void handleConfirmDeleteService(svc.id)}
+                                          className="te-btn rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] px-2.5 py-1 text-[11.5px] font-semibold text-white disabled:opacity-60 cursor-pointer"
+                                        >
+                                          {isDeleting ? 'Removing...' : 'Confirm Remove'}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </Fragment>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : isLoading && timelineState.items.length === 0 ? (
+          <div className="space-y-2.5" aria-busy="true" aria-label="Loading activity timeline">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-[#E5E7EB] bg-white p-4 space-y-2 shadow-[0_1px_2px_rgba(17,24,39,0.03)] animate-pulse"
+              >
+                <div className="h-3.5 w-1/3 rounded bg-[#EEF1F4]" />
+                <div className="h-3 w-3/4 rounded bg-[#EEF1F4]" />
+              </div>
+            ))}
+          </div>
+        ) : error && timelineState.items.length === 0 ? (
+          <EmptyState
+            title="Could not load timeline"
+            description={error}
+            actionLabel="Retry"
+            onAction={() => setRefreshNonce((n) => n + 1)}
+          />
+        ) : timelineState.items.length === 0 ? (
+          <EmptyState
+            title="No timeline entries yet"
+            description={
+              entryType === 'all'
+                ? 'Comments and lead updates will appear here chronologically.'
+                : `No ${entryType} entries recorded for this lead.`
+            }
+          />
+        ) : (
+          <>
+            {error && (
+              <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#B91C1C] flex items-center justify-between gap-2">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setRefreshNonce((n) => n + 1)}
+                  className="font-semibold underline cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {timelineState.items.map((item) =>
+              item.kind === 'comment' ? (
+                <article
+                  key={`comment-${item.id}`}
+                  className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] shrink-0"
+                        aria-hidden="true"
+                      >
+                        <CommentIcon className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="text-[13px] font-semibold text-[#111827] truncate">
+                        {item.actor_name ?? 'Deleted User'}
+                      </span>
+                      <span className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0A66FF]">
+                        Comment
+                      </span>
+                    </div>
+                    <time
+                      dateTime={item.created_at}
+                      className="text-[11.5px] tabular-nums text-[#6B7280] shrink-0"
+                    >
+                      {formatDisplayDateTime(item.created_at)}
+                    </time>
+                  </div>
+                  <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words text-[#1F2937]">
+                    {item.content}
+                  </p>
+                </article>
+              ) : (
+                <div
+                  key={`activity-${item.id}`}
+                  className="flex items-start justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-[12.5px] text-[#4B5563] shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-md border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] shrink-0"
+                      aria-hidden="true"
+                    >
+                      <ActivityIcon className="h-3 w-3" />
+                    </span>
+                    <div className="min-w-0">
+                      <span className="text-[#1F2937] break-words">{item.content}</span>
+                      {item.actor_name && (
+                        <span className="ml-1.5 text-[11.5px] text-[#6B7280]">
+                          — {item.actor_name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <time
+                    dateTime={item.created_at}
+                    className="text-[11px] tabular-nums shrink-0 mt-0.5 text-[#6B7280]"
+                  >
+                    {formatDisplayDateTime(item.created_at)}
+                  </time>
+                </div>
+              ),
+            )}
+
+            {totalPages > 1 && (
+              <div className="pt-2 flex items-center justify-between text-[12px] text-[#4B5563]">
+                <span className="tabular-nums">
+                  Page {page} of {totalPages} ({timelineState.total} entries)
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1 || isLoading}
+                    aria-label="Previous timeline page"
+                    className="te-btn rounded-lg border border-[#E5E7EB] bg-white p-1.5 text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors"
+                  >
+                    <ChevronLeftIcon className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages || isLoading}
+                    aria-label="Next timeline page"
+                    className="te-btn rounded-lg border border-[#E5E7EB] bg-white p-1.5 text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] disabled:opacity-40 cursor-pointer disabled:cursor-default transition-colors"
+                  >
+                    <ChevronRightIcon className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="shrink-0 bg-white">
+        <StatusFollowUpBar
+          key={`${lead.id}:${lead.status}:${lead.next_follow_up ?? ''}`}
+          organizationId={organizationId}
+          lead={lead}
+          onSuccess={handleStatusFollowUpUpdated}
+          onLeadNotFound={onLeadNotFound}
+        />
+        <CommentComposer
+          key={lead.id}
+          organizationId={organizationId}
+          lead={lead}
+          onCommentPosted={handleCommentPosted}
+          onLeadNotFound={onLeadNotFound}
+        />
+      </div>
+      <AddServiceModal
+        open={isAddServiceOpen}
+        organizationId={organizationId}
+        leadId={lead.id}
+        leadName={leadName}
+        serviceTypeSuggestions={serviceTypeSuggestions}
+        onClose={() => setIsAddServiceOpen(false)}
+        onAdded={handleServiceAdded}
+        onLeadNotFound={onLeadNotFound}
+      />
+    </main>
+  )
+}

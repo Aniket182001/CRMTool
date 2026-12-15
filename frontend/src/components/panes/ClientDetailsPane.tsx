@@ -1,0 +1,973 @@
+import { type FormEvent, type ReactNode, useState } from 'react'
+import { ApiError } from '../../api/client'
+import { archiveLead, restoreLead, updateLead } from '../../api/leads'
+import {
+  LEAD_OCCUPATIONS,
+  type Lead,
+  type LeadOccupation,
+  type LeadUpdate,
+} from '../../types/lead'
+import type { TemplateChannel } from '../../types/template'
+import { formatDisplayDateTime, isFollowUpOverdue } from '../../utils/datetime'
+import {
+  buildLeadUpdateDiff,
+  getCompanyFieldLabel,
+  isStudentOccupation,
+  isWorkOccupation,
+} from '../../utils/diff'
+import { getErrorMessage } from '../../utils/errors'
+import { EmptyState } from '../common/EmptyState'
+import {
+  ArchiveIcon,
+  CloseIcon,
+  EditIcon,
+  LockIcon,
+  MailIcon,
+  RestoreIcon,
+  ShareIcon,
+  TransferIcon,
+  WhatsAppIcon,
+} from '../common/Icons'
+import { ServiceTypeInput } from '../common/ServiceTypeInput'
+import { PermissionBadge } from '../common/StatusBadge'
+import { MessageComposerModal, type MessageSentInfo } from '../modals/MessageComposerModal'
+
+interface ClientDetailsPaneProps {
+  organizationId: string
+  lead: Lead | null
+  memberNameById: Record<string, string>
+  membersError?: string | null
+  onRetryMembers?: () => void
+  serviceTypeSuggestions?: string[]
+  onLeadUpdated: (updated: Lead) => void
+  onLeadArchivedOrRestored: (updated: Lead, action: 'archive' | 'restore') => void
+  onLeadNotFound?: (leadId: string) => void
+  onOpenShareModal: () => void
+  onOpenTransferModal: () => void
+  variant?: 'sidebar' | 'drawer' | 'panel'
+  onCloseDrawer?: () => void
+}
+
+function hasContactValue(value: string | null | undefined): value is string {
+  const trimmed = value?.trim()
+  return Boolean(trimmed && trimmed !== '—')
+}
+
+function DetailRow({
+  label,
+  value,
+  badge,
+  highlightError = false,
+}: {
+  label: string
+  value: string | null | undefined
+  badge?: ReactNode
+  highlightError?: boolean
+}) {
+  const display = value && value.trim() ? value : '—'
+  return (
+    <div className="grid grid-cols-[100px_1fr] gap-2 py-1.5 text-[12.5px] items-start">
+      <dt className="font-medium shrink-0 text-[#4B5563]">{label}</dt>
+      <dd
+        className={`min-w-0 break-words ${
+          highlightError
+            ? 'font-semibold text-[#B91C1C]'
+            : display === '—'
+              ? 'text-[#6B7280]'
+              : 'font-medium text-[#111827]'
+        }`}
+      >
+        <span className="break-words">{display}</span>
+        {badge ? (
+          <span className="inline-flex items-center gap-1 align-middle ml-1.5">{badge}</span>
+        ) : null}
+      </dd>
+    </div>
+  )
+}
+
+function SectionHeading({ children }: { children: string }) {
+  return (
+    <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4B5563] pb-2 mb-1.5 border-b border-[#EEF1F4]">
+      {children}
+    </h3>
+  )
+}
+
+interface EditDraft {
+  first_name: string
+  last_name: string
+  email: string
+  phone_1: string
+  phone_2: string
+  occupation: LeadOccupation | ''
+  course: string
+  specialization: string
+  company_institute: string
+  role: string
+  service_type: string
+  source_project: string
+  city: string
+  state: string
+  country: string
+  address: string
+  postal_code: string
+  notes: string
+}
+
+function toEditDraft(lead: Lead): EditDraft {
+  return {
+    first_name: lead.first_name,
+    last_name: lead.last_name ?? '',
+    email: lead.email ?? '',
+    phone_1: lead.phone_1,
+    phone_2: lead.phone_2 ?? '',
+    occupation: lead.occupation ?? '',
+    course: lead.course ?? '',
+    specialization: lead.specialization ?? '',
+    company_institute: lead.company_institute ?? '',
+    role: lead.role ?? '',
+    service_type: lead.service_type ?? '',
+    source_project: lead.source_project ?? '',
+    city: lead.city ?? '',
+    state: lead.state ?? '',
+    country: lead.country ?? '',
+    address: lead.address ?? '',
+    postal_code: lead.postal_code ?? '',
+    notes: lead.notes ?? '',
+  }
+}
+
+function EditField({
+  id,
+  name,
+  label,
+  value,
+  onChange,
+  disabled = false,
+  required = false,
+  type = 'text',
+  hint,
+  locked = false,
+}: {
+  id: string
+  name: string
+  label: string
+  value: string
+  onChange: (next: string) => void
+  disabled?: boolean
+  required?: boolean
+  type?: 'text' | 'email' | 'tel'
+  hint?: string
+  locked?: boolean
+}) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-1">
+        <label htmlFor={id} className="text-[11.5px] font-medium text-[#4B5563]">
+          {label}
+          {required && <span className="text-[#DC2626] ml-0.5">*</span>}
+        </label>
+        {locked && (
+          <span
+            title={hint ?? 'Only organization admins can modify phone numbers'}
+            className="inline-flex items-center gap-1 text-[10.5px] text-[#6B7280]"
+          >
+            <LockIcon className="h-3 w-3" />
+            Admin only
+          </span>
+        )}
+      </div>
+      <input
+        id={id}
+        name={name}
+        type={type}
+        value={value}
+        required={required}
+        disabled={disabled}
+        title={locked ? hint : undefined}
+        onChange={(e) => onChange(e.target.value)}
+        className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
+      />
+    </div>
+  )
+}
+
+function LeadEditForm({
+  organizationId,
+  lead,
+  isAdmin,
+  serviceTypeSuggestions,
+  onCancel,
+  onSaved,
+  onLeadNotFound,
+}: {
+  organizationId: string
+  lead: Lead
+  isAdmin: boolean
+  serviceTypeSuggestions: string[]
+  onCancel: () => void
+  onSaved: (updated: Lead) => void
+  onLeadNotFound?: (leadId: string) => void
+}) {
+  const [draft, setDraft] = useState<EditDraft>(() => toEditDraft(lead))
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const showStudentFields =
+    isStudentOccupation(draft.occupation) ||
+    (!draft.occupation &&
+      Boolean(draft.course.trim() || draft.specialization.trim() || draft.company_institute.trim()))
+  const showWorkFields = isWorkOccupation(draft.occupation)
+
+  function updateField<K extends keyof EditDraft>(key: K, value: EditDraft[K]) {
+    setDraft((prev) => ({ ...prev, [key]: value }))
+    if (error) setError(null)
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (isSaving) return
+    setError(null)
+
+    if (!draft.first_name.trim()) {
+      setError('First name is required.')
+      return
+    }
+    if (isAdmin && !draft.phone_1.trim()) {
+      setError('Phone 1 is required.')
+      return
+    }
+
+    const normalizedDraft: EditDraft = {
+      ...draft,
+      course: showStudentFields ? draft.course : '',
+      specialization: showStudentFields ? draft.specialization : '',
+      company_institute: showStudentFields || showWorkFields ? draft.company_institute : '',
+      role: showWorkFields ? draft.role : '',
+    }
+
+    const payload: LeadUpdate = buildLeadUpdateDiff(lead, normalizedDraft, isAdmin)
+    if (Object.keys(payload).length === 0) {
+      onCancel()
+      return
+    }
+
+    setIsSaving(true)
+    try {
+      const updated = await updateLead(organizationId, lead.id, payload)
+      onSaved(updated)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        onLeadNotFound?.(lead.id)
+      }
+      setError(getErrorMessage(err, 'Failed to save lead details.'))
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      aria-label="Edit client details"
+      className="flex-1 min-h-0 flex flex-col"
+    >
+      <div className="flex-1 overflow-y-auto te-scroll-pane p-3 space-y-2.5">
+        {error && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#B91C1C]"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
+          <SectionHeading>Contact</SectionHeading>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[12px]">
+            <span className="font-medium text-[#4B5563]">Lead ID</span>
+            <span className="font-mono font-semibold tabular-nums text-[#111827]">
+              {lead.lead_code ?? lead.id}
+            </span>
+          </div>
+          <EditField
+            id="edit-first-name"
+            name="first_name"
+            label="First Name"
+            required
+            value={draft.first_name}
+            onChange={(v) => updateField('first_name', v)}
+            disabled={isSaving}
+          />
+          <EditField
+            id="edit-last-name"
+            name="last_name"
+            label="Last Name"
+            value={draft.last_name}
+            onChange={(v) => updateField('last_name', v)}
+            disabled={isSaving}
+          />
+          <EditField
+            id="edit-email"
+            name="email"
+            type="email"
+            label="Email id"
+            value={draft.email}
+            onChange={(v) => updateField('email', v)}
+            disabled={isSaving}
+          />
+          <EditField
+            id="edit-phone-1"
+            name="phone_1"
+            type="tel"
+            label="Phone 1"
+            required={isAdmin}
+            value={draft.phone_1}
+            onChange={(v) => updateField('phone_1', v)}
+            disabled={isSaving || !isAdmin}
+            locked={!isAdmin}
+            hint="Only organization admins can modify phone numbers"
+          />
+          <EditField
+            id="edit-phone-2"
+            name="phone_2"
+            type="tel"
+            label="Phone 2"
+            value={draft.phone_2}
+            onChange={(v) => updateField('phone_2', v)}
+            disabled={isSaving || !isAdmin}
+            locked={!isAdmin}
+            hint="Only organization admins can modify phone numbers"
+          />
+        </div>
+
+        <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
+          <SectionHeading>Occupation &amp; Service</SectionHeading>
+          <div className="space-y-1">
+            <label htmlFor="edit-occupation" className="text-[11.5px] font-medium text-[#4B5563]">
+              Occupation
+            </label>
+            <select
+              id="edit-occupation"
+              name="occupation"
+              value={draft.occupation}
+              onChange={(e) => updateField('occupation', e.target.value as LeadOccupation | '')}
+              disabled={isSaving}
+              className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
+            >
+              <option value="">Select occupation</option>
+              {LEAD_OCCUPATIONS.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {showStudentFields && (
+            <>
+              <EditField
+                id="edit-course"
+                name="course"
+                label="Course"
+                value={draft.course}
+                onChange={(v) => updateField('course', v)}
+                disabled={isSaving}
+              />
+              <EditField
+                id="edit-specialization"
+                name="specialization"
+                label="Specializations"
+                value={draft.specialization}
+                onChange={(v) => updateField('specialization', v)}
+                disabled={isSaving}
+              />
+              <EditField
+                id="edit-company"
+                name="company_institute"
+                label="Univ/Inst"
+                value={draft.company_institute}
+                onChange={(v) => updateField('company_institute', v)}
+                disabled={isSaving}
+              />
+            </>
+          )}
+
+          {showWorkFields && (
+            <>
+              <EditField
+                id="edit-company"
+                name="company_institute"
+                label={getCompanyFieldLabel(draft.occupation)}
+                value={draft.company_institute}
+                onChange={(v) => updateField('company_institute', v)}
+                disabled={isSaving}
+              />
+              <EditField
+                id="edit-role"
+                name="role"
+                label="Role"
+                value={draft.role}
+                onChange={(v) => updateField('role', v)}
+                disabled={isSaving}
+              />
+            </>
+          )}
+
+          <div className="space-y-1">
+            <label htmlFor="edit-service-type" className="text-[11.5px] font-medium text-[#4B5563]">
+              Service Type
+            </label>
+            <ServiceTypeInput
+              id="edit-service-type"
+              value={draft.service_type}
+              onChange={(v) => updateField('service_type', v)}
+              suggestions={serviceTypeSuggestions}
+              disabled={isSaving}
+              placeholder="Type or select service name"
+              inputClassName="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
+            />
+          </div>
+
+          <EditField
+            id="edit-source"
+            name="source_project"
+            label="Source"
+            value={draft.source_project}
+            onChange={(v) => updateField('source_project', v)}
+            disabled={isSaving}
+          />
+        </div>
+
+        <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
+          <SectionHeading>Location</SectionHeading>
+          <EditField
+            id="edit-city"
+            name="city"
+            label="City"
+            value={draft.city}
+            onChange={(v) => updateField('city', v)}
+            disabled={isSaving}
+          />
+          <EditField
+            id="edit-state"
+            name="state"
+            label="State"
+            value={draft.state}
+            onChange={(v) => updateField('state', v)}
+            disabled={isSaving}
+          />
+          <EditField
+            id="edit-country"
+            name="country"
+            label="Country"
+            value={draft.country}
+            onChange={(v) => updateField('country', v)}
+            disabled={isSaving}
+          />
+          <div className="space-y-1">
+            <label htmlFor="edit-address" className="text-[11.5px] font-medium text-[#4B5563]">
+              Address
+            </label>
+            <textarea
+              id="edit-address"
+              name="address"
+              rows={2}
+              value={draft.address}
+              onChange={(e) => updateField('address', e.target.value)}
+              disabled={isSaving}
+              className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] resize-y transition-colors"
+            />
+          </div>
+          <EditField
+            id="edit-postal-code"
+            name="postal_code"
+            label="Pin"
+            value={draft.postal_code}
+            onChange={(v) => updateField('postal_code', v)}
+            disabled={isSaving}
+          />
+        </div>
+
+        <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2">
+          <label
+            htmlFor="edit-notes"
+            className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4B5563] pb-2 border-b border-[#EEF1F4]"
+          >
+            Static Note
+          </label>
+          <textarea
+            id="edit-notes"
+            name="notes"
+            rows={3}
+            value={draft.notes}
+            onChange={(e) => updateField('notes', e.target.value)}
+            disabled={isSaving}
+            className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] resize-y transition-colors"
+          />
+        </div>
+      </div>
+
+      <div className="shrink-0 bg-white border-t border-[#E5E7EB] px-4 py-2.5 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={isSaving}
+          className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={isSaving}
+          className="te-btn rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold text-white bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 disabled:opacity-60 transition-all cursor-pointer"
+        >
+          {isSaving ? 'Saving...' : 'Save changes'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export function ClientDetailsPane({
+  organizationId,
+  lead,
+  memberNameById,
+  membersError,
+  onRetryMembers,
+  serviceTypeSuggestions = [],
+  onLeadUpdated,
+  onLeadArchivedOrRestored,
+  onLeadNotFound,
+  onOpenShareModal,
+  onOpenTransferModal,
+  variant = 'sidebar',
+  onCloseDrawer,
+}: ClientDetailsPaneProps) {
+  const [editingLeadKey, setEditingLeadKey] = useState<string | null>(null)
+  const [confirmArchiveKey, setConfirmArchiveKey] = useState<string | null>(null)
+  const [isLifecycleSubmitting, setIsLifecycleSubmitting] = useState(false)
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null)
+  const [composerTarget, setComposerTarget] = useState<{
+    channel: TemplateChannel
+    targetContact: string
+  } | null>(null)
+  const [sentConfirmation, setSentConfirmation] = useState<
+    (MessageSentInfo & { leadId: string }) | null
+  >(null)
+
+  const containerClass =
+    variant === 'sidebar'
+      ? 'w-[276px] xl:w-[312px] shrink-0 bg-[#F6F7F8] border-l border-[#E5E7EB] flex flex-col min-h-0'
+      : 'w-full flex-1 h-full bg-[#F6F7F8] flex flex-col min-h-0'
+
+  if (!lead) {
+    return (
+      <aside aria-label="Client Details" className={`${containerClass} justify-center`}>
+        <EmptyState
+          title="No lead selected"
+          description="Select a lead from the list to inspect contact, academic, location, and ownership details."
+        />
+      </aside>
+    )
+  }
+
+  const leadStateKey = `${lead.id}:${lead.updated_at}`
+  const isEditing = editingLeadKey === leadStateKey
+  const isConfirmingArchive = confirmArchiveKey === leadStateKey
+
+  const fullName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
+  const resolvedOwner = memberNameById[lead.owner_id]
+  const ownerDisplay = resolvedOwner ?? (membersError ? 'Owner unavailable' : lead.owner_id)
+
+  const permission = lead.current_user_permission
+  const isAdmin = permission === 'ADMIN'
+  const canEditFields = permission !== 'VIEW'
+  const canManageGovernance = permission === 'ADMIN' || permission === 'OWNER'
+  const overdue = !lead.archived_at && isFollowUpOverdue(lead.next_follow_up)
+
+  const phoneLockBadge = !isAdmin ? (
+    <span
+      title="Only organization admins can modify phone numbers"
+      className="inline-flex items-center text-[#6B7280]"
+    >
+      <LockIcon className="h-3 w-3 shrink-0" />
+    </span>
+  ) : undefined
+
+  function renderPhoneBadge(phone: string | null | undefined, label: string): ReactNode {
+    const trimmed = hasContactValue(phone) ? phone.trim() : null
+    if (!trimmed && !phoneLockBadge) return undefined
+    return (
+      <>
+        {trimmed && (
+          <button
+            type="button"
+            onClick={() => setComposerTarget({ channel: 'whatsapp', targetContact: trimmed })}
+            aria-label={`Send WhatsApp message to ${label}`}
+            title={`Send WhatsApp message to ${trimmed}`}
+            className="te-btn inline-flex items-center justify-center rounded-full p-[3px] border border-[#BBF7D0] bg-[#ECFDF3] text-[#15803D] hover:bg-[#DCFCE7] hover:text-[#166534] transition-colors cursor-pointer"
+          >
+            <WhatsAppIcon className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {phoneLockBadge}
+      </>
+    )
+  }
+
+  async function handleArchiveOrRestore(action: 'archive' | 'restore') {
+    if (!lead || isLifecycleSubmitting) return
+    setLifecycleError(null)
+    setIsLifecycleSubmitting(true)
+    try {
+      const updated =
+        action === 'archive'
+          ? await archiveLead(organizationId, lead.id)
+          : await restoreLead(organizationId, lead.id)
+      setConfirmArchiveKey(null)
+      onLeadArchivedOrRestored(updated, action)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        onLeadNotFound?.(lead.id)
+      }
+      setLifecycleError(
+        getErrorMessage(
+          err,
+          action === 'archive' ? 'Failed to archive lead.' : 'Failed to restore lead.',
+        ),
+      )
+    } finally {
+      setIsLifecycleSubmitting(false)
+    }
+  }
+
+  return (
+    <aside aria-label="Client Details" className={containerClass}>
+      <div className="bg-white border-b border-[#E5E7EB] px-4 py-3.5 shrink-0 space-y-2 sticky top-0 z-10">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#111827]">
+            Client Details
+          </h2>
+          <div className="flex items-center gap-1.5">
+            {permission && <PermissionBadge permission={permission} />}
+            {canEditFields && !isEditing && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLifecycleError(null)
+                  setConfirmArchiveKey(null)
+                  setEditingLeadKey(leadStateKey)
+                }}
+                className="te-btn inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+              >
+                <EditIcon className="h-3 w-3 text-[#4B5563]" />
+                Edit
+              </button>
+            )}
+            {variant === 'drawer' && onCloseDrawer && (
+              <button
+                type="button"
+                onClick={onCloseDrawer}
+                aria-label="Close details drawer"
+                className="te-btn rounded-lg p-1 text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] cursor-pointer"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[15px] font-semibold leading-snug text-[#111827]">
+            {fullName}
+          </span>
+          {lead.archived_at && (
+            <span className="rounded-md border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#4B5563]">
+              Archived
+            </span>
+          )}
+        </div>
+
+        {permission === 'VIEW' && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[11.5px] text-[#4B5563]">
+            <LockIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+            <span>Read-only access on this lead</span>
+          </div>
+        )}
+      </div>
+
+      {isEditing ? (
+        <LeadEditForm
+          key={leadStateKey}
+          organizationId={organizationId}
+          lead={lead}
+          isAdmin={isAdmin}
+          serviceTypeSuggestions={serviceTypeSuggestions}
+          onCancel={() => setEditingLeadKey(null)}
+          onSaved={(updated) => {
+            setEditingLeadKey(null)
+            onLeadUpdated(updated)
+          }}
+          onLeadNotFound={onLeadNotFound}
+        />
+      ) : (
+        <div className="flex-1 overflow-y-auto te-scroll-pane p-3 space-y-2.5">
+          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+            <SectionHeading>Contact</SectionHeading>
+            <dl className="divide-y divide-[#F3F5F7]">
+              <DetailRow label="Lead ID" value={lead.lead_code ?? lead.id} />
+              <DetailRow label="Name" value={fullName} />
+              <DetailRow
+                label="Email id"
+                value={lead.email}
+                badge={
+                  hasContactValue(lead.email) ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setComposerTarget({
+                          channel: 'email',
+                          targetContact: lead.email!.trim(),
+                        })
+                      }
+                      aria-label="Send email via Outlook"
+                      title={`Send Outlook email to ${lead.email.trim()}`}
+                      className="te-btn inline-flex items-center justify-center rounded-full p-[3px] border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] hover:bg-[#DBEAFE] hover:text-[#0052CC] transition-colors cursor-pointer"
+                    >
+                      <MailIcon className="h-3.5 w-3.5" />
+                    </button>
+                  ) : undefined
+                }
+              />
+              <DetailRow
+                label="Phone 1"
+                value={lead.phone_1}
+                badge={renderPhoneBadge(lead.phone_1, 'Phone 1')}
+              />
+              <DetailRow
+                label="Phone 2"
+                value={lead.phone_2}
+                badge={renderPhoneBadge(lead.phone_2, 'Phone 2')}
+              />
+            </dl>
+            {sentConfirmation && sentConfirmation.leadId === lead.id && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#BBF7D0] bg-[#ECFDF3] px-2.5 py-1.5 text-[11.5px] text-[#166534]"
+              >
+                <span className="min-w-0 truncate">
+                  {sentConfirmation.channel === 'whatsapp'
+                    ? `Opened WhatsApp for ${sentConfirmation.targetContact}`
+                    : `Opened Outlook for ${sentConfirmation.targetContact}`}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={sentConfirmation.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold underline hover:text-[#14532D]"
+                  >
+                    Open
+                  </a>
+                  <button
+                    type="button"
+                    aria-label="Dismiss confirmation"
+                    onClick={() => setSentConfirmation(null)}
+                    className="text-[#15803D] hover:text-[#14532D] cursor-pointer"
+                  >
+                    <CloseIcon className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+            <SectionHeading>Occupation &amp; Service</SectionHeading>
+            <dl className="divide-y divide-[#F3F5F7]">
+              <DetailRow label="Occupation" value={lead.occupation} />
+              {isStudentOccupation(lead.occupation) && (
+                <>
+                  <DetailRow label="Course" value={lead.course} />
+                  <DetailRow label="Specializations" value={lead.specialization} />
+                  <DetailRow label="Univ/Inst" value={lead.company_institute} />
+                </>
+              )}
+              {isWorkOccupation(lead.occupation) && (
+                <>
+                  <DetailRow
+                    label={getCompanyFieldLabel(lead.occupation)}
+                    value={lead.company_institute}
+                  />
+                  <DetailRow label="Role" value={lead.role} />
+                </>
+              )}
+              {!lead.occupation &&
+                (lead.course || lead.specialization || lead.company_institute || lead.role) && (
+                  <>
+                    <DetailRow label="Course" value={lead.course} />
+                    <DetailRow label="Specializations" value={lead.specialization} />
+                    <DetailRow label="Univ/Inst" value={lead.company_institute} />
+                    {lead.role && <DetailRow label="Role" value={lead.role} />}
+                  </>
+                )}
+              <DetailRow label="Service Type" value={lead.service_type} />
+              <DetailRow label="Source" value={lead.source_project} />
+            </dl>
+          </section>
+
+          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+            <SectionHeading>Location</SectionHeading>
+            <dl className="divide-y divide-[#F3F5F7]">
+              <DetailRow label="City" value={lead.city} />
+              <DetailRow label="State" value={lead.state} />
+              <DetailRow label="Country" value={lead.country} />
+              <DetailRow label="Address" value={lead.address} />
+              <DetailRow label="Pin" value={lead.postal_code} />
+            </dl>
+          </section>
+
+          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+            <SectionHeading>Static Note</SectionHeading>
+            <div
+              className={`rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                lead.notes ? 'text-[#1F2937]' : 'text-[#6B7280]'
+              }`}
+            >
+              {lead.notes?.trim() ? lead.notes : 'No static notes recorded.'}
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-3">
+            <div>
+              <SectionHeading>Access &amp; Ownership</SectionHeading>
+              <dl className="divide-y divide-[#F3F5F7]">
+                <DetailRow
+                  label="Owner"
+                  value={ownerDisplay}
+                  badge={
+                    !resolvedOwner && membersError && onRetryMembers ? (
+                      <button
+                        type="button"
+                        onClick={onRetryMembers}
+                        className="text-[11px] font-semibold text-[#0A66FF] hover:text-[#111827] underline cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    ) : undefined
+                  }
+                />
+                <DetailRow
+                  label="Next Follow-Up"
+                  value={
+                    lead.next_follow_up ? formatDisplayDateTime(lead.next_follow_up) : 'Unscheduled'
+                  }
+                  highlightError={overdue}
+                />
+                <DetailRow label="Created" value={formatDisplayDateTime(lead.created_at)} />
+                <DetailRow label="Updated" value={formatDisplayDateTime(lead.updated_at)} />
+                {lead.archived_at && (
+                  <DetailRow label="Archived" value={formatDisplayDateTime(lead.archived_at)} />
+                )}
+              </dl>
+            </div>
+
+            {canManageGovernance && (
+              <div className="space-y-2 pt-2.5 border-t border-[#EEF1F4]">
+                {lifecycleError && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-[11.5px] text-[#B91C1C]"
+                  >
+                    {lifecycleError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenShareModal}
+                    className="te-btn inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                  >
+                    <ShareIcon className="h-3.5 w-3.5 text-[#4B5563]" />
+                    Share
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenTransferModal}
+                    className="te-btn inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                  >
+                    <TransferIcon className="h-3.5 w-3.5 text-[#4B5563]" />
+                    Transfer
+                  </button>
+                </div>
+
+                {lead.archived_at ? (
+                  <button
+                    type="button"
+                    disabled={isLifecycleSubmitting}
+                    onClick={() => void handleArchiveOrRestore('restore')}
+                    className="te-btn w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 text-white disabled:opacity-60 transition-all cursor-pointer"
+                  >
+                    <RestoreIcon className="h-3.5 w-3.5" />
+                    {isLifecycleSubmitting ? 'Restoring...' : 'Restore Lead'}
+                  </button>
+                ) : isConfirmingArchive ? (
+                  <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-2.5 space-y-2">
+                    <p className="text-[11.5px] font-medium text-[#991B1B]">
+                      Archive this lead? Comments and active follow-ups will pause until restored.
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={isLifecycleSubmitting}
+                        onClick={() => setConfirmArchiveKey(null)}
+                        className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#111827] hover:bg-[#F8FAFC] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLifecycleSubmitting}
+                        onClick={() => void handleArchiveOrRestore('archive')}
+                        className="te-btn rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] px-2.5 py-1 text-[11.5px] font-semibold text-white disabled:opacity-60 cursor-pointer"
+                      >
+                        {isLifecycleSubmitting ? 'Archiving...' : 'Confirm Archive'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLifecycleError(null)
+                      setConfirmArchiveKey(leadStateKey)
+                    }}
+                    className="te-btn w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#FECACA] bg-white px-3 py-1.5 text-[12px] font-medium text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                  >
+                    <ArchiveIcon className="h-3.5 w-3.5" />
+                    Archive Lead
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      <MessageComposerModal
+        open={Boolean(composerTarget)}
+        channel={composerTarget?.channel ?? 'whatsapp'}
+        lead={lead}
+        targetContact={composerTarget?.targetContact ?? ''}
+        onClose={() => setComposerTarget(null)}
+        onSent={(info) => setSentConfirmation({ leadId: lead.id, ...info })}
+      />
+    </aside>
+  )
+}

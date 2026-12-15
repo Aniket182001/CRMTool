@@ -1,0 +1,32 @@
+[Unit]
+Description=TrackEdge CRM FastAPI Backend (Gunicorn + Uvicorn)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=trackedge
+Group=www-data
+WorkingDirectory=/opt/trackedge-crm/source/backend
+EnvironmentFile=/opt/trackedge-crm/.env
+
+# Ensure dedicated socket directory exists with Nginx-accessible group permissions
+ExecStartPre=+/bin/install -d -o trackedge -g www-data -m 0770 /opt/trackedge-crm/run
+
+ExecStart=/opt/trackedge-crm/venv/bin/gunicorn -c /opt/trackedge-crm/source/deploy/gunicorn.conf.py app.main:app
+ExecReload=/bin/kill -s HUP $MAINPID
+
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+
+# Process & filesystem isolation (zero interference with other VPS apps)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/trackedge-crm/run
+
+[Install]
+WantedBy=multi-user.target
