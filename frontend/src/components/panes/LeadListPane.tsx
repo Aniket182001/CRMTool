@@ -145,12 +145,12 @@ export function LeadListPane({
           </div>
         </search>
 
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.12fr)_auto] gap-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.18fr)_auto] gap-1.5">
           <select
             aria-label="Filter by owner"
             value={ownerIdFilter}
             onChange={(e) => onOwnerIdFilterChange(e.target.value)}
-            className="te-input min-w-0 rounded-lg border border-[#E5E7EB] bg-white px-2 py-1.5 text-[12px] text-[#111827] focus:border-[#0A66FF]"
+            className="te-input min-w-0 h-[34px] whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-1.5 py-1 text-[11.5px] text-[#111827] focus:border-[#0A66FF]"
           >
             <option value="">{membersError ? 'Owners unavailable' : 'All owners'}</option>
             {members.map((member) => (
@@ -164,7 +164,7 @@ export function LeadListPane({
             aria-label="Sort leads by"
             value={sortBy}
             onChange={(e) => onSortByChange(e.target.value as LeadSortField)}
-            className="te-input min-w-0 rounded-lg border border-[#E5E7EB] bg-white px-2 py-1.5 text-[12px] text-[#111827] focus:border-[#0A66FF]"
+            className="te-input min-w-0 h-[34px] whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-1.5 py-1 text-[11.5px] text-[#111827] focus:border-[#0A66FF]"
           >
             {LEAD_SORT_FIELDS.map((field) => (
               <option key={field} value={field}>
@@ -178,7 +178,7 @@ export function LeadListPane({
             onClick={onToggleSortOrder}
             title={sortOrder === 'desc' ? 'Descending order (switch to ascending)' : 'Ascending order (switch to descending)'}
             aria-label={`Sort order: ${sortOrder === 'desc' ? 'descending' : 'ascending'}`}
-            className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] transition-colors cursor-pointer"
+            className="te-btn h-[34px] rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] transition-colors cursor-pointer"
           >
             {sortOrder === 'desc' ? 'Desc' : 'Asc'}
           </button>

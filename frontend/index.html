@@ -8,7 +8,7 @@
     <script>
       (function () {
         try {
-          var allowed = { wooden: 'light', classic: 'light', midnight: 'dark', emerald: 'light', royal: 'light' };
+          var allowed = { wooden: 'light', classic: 'light', graphite: 'dark', midnight: 'dark', emerald: 'light', royal: 'light' };
           var stored = localStorage.getItem('trackedge_theme');
           var theme = stored && allowed[stored] ? stored : 'classic';
           document.documentElement.dataset.theme = theme;

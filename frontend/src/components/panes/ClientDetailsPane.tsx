@@ -608,7 +608,7 @@ export function ClientDetailsPane({
             onClick={() => setComposerTarget({ channel: 'whatsapp', targetContact: trimmed })}
             aria-label={`Send WhatsApp message to ${label}`}
             title={`Send WhatsApp message to ${trimmed}`}
-            className="te-btn inline-flex items-center justify-center rounded-full p-[3px] border border-[#BBF7D0] bg-[#ECFDF3] text-[#15803D] hover:bg-[#DCFCE7] hover:text-[#166534] transition-colors cursor-pointer"
+            className="te-btn te-contact-action-whatsapp inline-flex items-center justify-center rounded-full p-[3px] border border-[#BBF7D0] bg-[#ECFDF3] text-[#15803D] hover:bg-[#DCFCE7] hover:text-[#166534] transition-colors cursor-pointer"
           >
             <WhatsAppIcon className="h-3.5 w-3.5" />
           </button>
@@ -735,7 +735,7 @@ export function ClientDetailsPane({
                       }
                       aria-label="Send email via Outlook"
                       title={`Send Outlook email to ${lead.email.trim()}`}
-                      className="te-btn inline-flex items-center justify-center rounded-full p-[3px] border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] hover:bg-[#DBEAFE] hover:text-[#0052CC] transition-colors cursor-pointer"
+                      className="te-btn te-contact-action-mail inline-flex items-center justify-center rounded-full p-[3px] border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] hover:bg-[#DBEAFE] hover:text-[#0052CC] transition-colors cursor-pointer"
                     >
                       <MailIcon className="h-3.5 w-3.5" />
                     </button>

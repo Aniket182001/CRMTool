@@ -1,4 +1,4 @@
-export type ThemeId = 'wooden' | 'classic' | 'midnight' | 'emerald' | 'royal'
+export type ThemeId = 'wooden' | 'classic' | 'graphite' | 'midnight' | 'emerald' | 'royal'
 
 export interface ThemeDefinition {
   id: ThemeId
@@ -31,6 +31,13 @@ export const CRM_THEMES: ReadonlyArray<ThemeDefinition> = [
     subtitle: 'Crisp white & TrackEdge blue',
     colorScheme: 'light',
     swatches: ['#FFFFFF', '#F6F7F8', '#0A66FF'],
+  },
+  {
+    id: 'graphite',
+    name: 'Night Charcoal',
+    subtitle: 'Matte dark grey for night work',
+    colorScheme: 'dark',
+    swatches: ['#18181B', '#202024', '#4F7CFF'],
   },
   {
     id: 'midnight',
