@@ -294,3 +294,39 @@ export function LogOutIcon({ className = 'h-4 w-4' }: IconProps) {
     </svg>
   )
 }
+
+export function PaletteIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path
+        d="M10 3C6.13 3 3 6.13 3 10c0 3.31 2.48 5.5 5 5.5.85 0 1.3-.53 1.3-1.15 0-.41-.16-.75-.16-1.08 0-.55.44-.97 1-.97h1.41C14.7 12.3 17 10.65 17 8.4 17 5.2 13.9 3 10 3Z"
+        strokeLinejoin="round"
+      />
+      <circle cx="6.75" cy="9.25" r="0.85" fill="currentColor" stroke="none" />
+      <circle cx="9.25" cy="6.6" r="0.85" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="7.2" r="0.85" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function CheckIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+    >
+      <path d="M4.5 10.5L8.25 14.25L15.5 6.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}

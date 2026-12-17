@@ -538,7 +538,7 @@ export function WorkspaceShell() {
           : 'w-full flex-1 border-r-0'
 
   return (
-    <div className="h-dvh flex flex-col overflow-hidden bg-[#F6F7F8]">
+    <div className="te-workspace h-dvh flex flex-col overflow-hidden bg-[#F6F7F8]">
       <TopHeader
         overdueCount={metrics?.follow_up_metrics.overdue}
         onSelectOverdue={() => handleSelectFilter({ type: 'overdue' })}
@@ -725,7 +725,7 @@ export function WorkspaceShell() {
           )}
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex">
+        <div className="te-workspace-body flex-1 min-h-0 flex">
           {showSidebarRail && (
             <StatusNavRail
               variant="sidebar"
@@ -783,7 +783,7 @@ export function WorkspaceShell() {
           ) : (
             <main
               aria-label="Lead Workspace"
-              className="flex-1 min-w-0 flex items-center justify-center bg-[#F6F7F8]"
+              className="te-pane te-pane-empty flex-1 min-w-0 flex items-center justify-center bg-[#F6F7F8]"
             >
               <EmptyState
                 title="No lead selected"

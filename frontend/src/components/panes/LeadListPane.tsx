@@ -6,17 +6,14 @@ import {
   type LeadSortField,
   type SortOrder,
 } from '../../types/lead'
-import { formatCompactDateTime, isFollowUpOverdue } from '../../utils/datetime'
 import { EmptyState } from '../common/EmptyState'
 import {
   ArchiveIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ClockAlertIcon,
   RefreshIcon,
   SearchIcon,
 } from '../common/Icons'
-import { StatusBadge } from '../common/StatusBadge'
 
 interface LeadListPaneProps {
   viewTitle: string
@@ -98,9 +95,9 @@ export function LeadListPane({
   return (
     <section
       aria-label="Lead List"
-      className={`${widthClass} bg-white border-[#E5E7EB] flex flex-col min-h-0`}
+      className={`te-pane te-pane-list ${widthClass} bg-white border-[#E5E7EB] flex flex-col min-h-0`}
     >
-      <div className="px-3.5 pt-3.5 pb-3 border-b border-[#E5E7EB] bg-white space-y-2.5 shrink-0">
+      <div className="te-pane-header px-3.5 pt-3.5 pb-3 border-b border-[#E5E7EB] bg-white space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-[14px] font-semibold tracking-[-0.01em] truncate text-[#111827]">
@@ -148,7 +145,7 @@ export function LeadListPane({
           </div>
         </search>
 
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.12fr)_auto] gap-1.5">
           <select
             aria-label="Filter by owner"
             value={ownerIdFilter}
@@ -188,7 +185,7 @@ export function LeadListPane({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto te-scroll-pane bg-[#F6F7F8]">
+      <div className="te-pane-scroll flex-1 overflow-y-auto te-scroll-pane bg-[#F6F7F8]">
         {isLoading && leads.length === 0 ? (
           <div className="p-2.5 space-y-2" aria-busy="true" aria-label="Loading leads">
             {Array.from({ length: 6 }).map((_, idx) => (
@@ -227,9 +224,6 @@ export function LeadListPane({
           <div className="p-2.5 space-y-2">
             {leads.map((lead) => {
               const isSelected = lead.id === selectedLeadId
-              const overdue = !lead.archived_at && isFollowUpOverdue(lead.next_follow_up)
-              const subtitleExtra =
-                lead.service_type || lead.course || lead.role || lead.company_institute
 
               return (
                 <button
@@ -237,76 +231,38 @@ export function LeadListPane({
                   type="button"
                   onClick={() => onSelectLead(lead.id)}
                   aria-current={isSelected ? 'true' : undefined}
-                  className={`te-btn group relative w-full text-left rounded-xl border bg-white p-3 transition-all cursor-pointer overflow-hidden ${
+                  className={`te-btn te-lead-card group relative w-full text-left rounded-xl border bg-white p-3 transition-all cursor-pointer overflow-hidden ${
                     isSelected
-                      ? 'border-[#0A66FF] shadow-[0_2px_6px_rgba(10,102,255,0.08)] ring-1 ring-[#BFDBFE]'
+                      ? 'te-lead-card-selected border-[#0A66FF] shadow-[0_2px_6px_rgba(10,102,255,0.08)] ring-1 ring-[#BFDBFE]'
                       : 'border-[#E5E7EB] hover:border-[#BFDBFE] hover:shadow-[0_1px_3px_rgba(17,24,39,0.05)]'
                   }`}
-                  style={
-                    isSelected
-                      ? {
-                          backgroundImage:
-                            'linear-gradient(180deg, rgba(239, 246, 255, 0.7) 0%, rgba(255, 255, 255, 0.96) 100%)',
-                        }
-                      : undefined
-                  }
                 >
                   {isSelected && (
                     <span
-                      className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r bg-[linear-gradient(180deg,#1FA2FF_0%,#0A66FF_100%)]"
+                      className="te-selected-accent-bar absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r bg-[linear-gradient(180deg,#1FA2FF_0%,#0A66FF_100%)]"
                       aria-hidden="true"
                     />
                   )}
 
                   <div className="flex items-center justify-between gap-2">
-                    {lead.lead_code ? (
-                      <span className="inline-flex items-center rounded-md bg-[#F3F4F6] border border-[#E5E7EB]/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#4B5563] truncate">
-                        {lead.lead_code}
-                      </span>
-                    ) : (
-                      <span />
-                    )}
-                    <StatusBadge status={lead.status} compact />
-                  </div>
+                    <div className="text-[13.5px] leading-snug font-semibold text-[#111827] truncate">
+                      {formatLeadName(lead)}
+                    </div>
 
-                  <div className="mt-2 text-[13.5px] leading-snug font-semibold text-[#111827] truncate">
-                    {formatLeadName(lead)}
-                  </div>
-
-                  <div className="mt-0.5 text-[12px] text-[#4B5563] truncate">
-                    <span className="tabular-nums font-medium text-[#1F2937]">{lead.phone_1}</span>
-                    {subtitleExtra ? ` · ${subtitleExtra}` : ''}
-                  </div>
-
-                  <div className="border-t border-[#F0F2F5] pt-2 mt-2 flex items-center justify-between gap-2 text-[11px]">
-                    {lead.archived_at ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-[#F3F4F6] px-1.5 py-0.5 font-medium text-[#4B5563]">
-                        <ArchiveIcon className="h-3 w-3 shrink-0" />
-                        Archived
-                      </span>
-                    ) : (
-                      <span
-                        className={`inline-flex items-center gap-1 min-w-0 truncate tabular-nums ${
-                          overdue ? 'font-semibold text-[#B91C1C]' : 'text-[#4B5563]'
-                        }`}
-                      >
-                        <ClockAlertIcon
-                          className={`h-3 w-3 shrink-0 ${
-                            overdue ? 'text-[#DC2626]' : 'text-[#6B7280]'
-                          }`}
-                        />
-                        <span className="truncate">
-                          {lead.next_follow_up
-                            ? `${overdue ? 'Overdue: ' : 'Next: '}${formatCompactDateTime(lead.next_follow_up)}`
-                            : 'No follow-up'}
-                        </span>
-                      </span>
-                    )}
-
-                    {lead.current_user_permission && (
-                      <span className="shrink-0 rounded bg-[#F8FAFC] px-1.5 py-0.5 uppercase tracking-wide text-[10px] font-semibold text-[#4B5563]">
-                        {lead.current_user_permission}
-                      </span>
+                    {(lead.archived_at || lead.current_user_permission) && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {lead.archived_at && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#4B5563]">
+                            <ArchiveIcon className="h-3 w-3 shrink-0" />
+                            Archived
+                          </span>
+                        )}
+                        {lead.current_user_permission && (
+                          <span className="rounded bg-[#F8FAFC] px-1.5 py-0.5 uppercase tracking-wide text-[10px] font-semibold text-[#4B5563]">
+                            {lead.current_user_permission}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 </button>
@@ -329,7 +285,7 @@ export function LeadListPane({
         </div>
       )}
 
-      <div className="px-3.5 py-2.5 border-t border-[#E5E7EB] bg-white flex items-center justify-between gap-2 text-[12px] text-[#4B5563] shrink-0">
+      <div className="te-pane-footer px-3.5 py-2.5 border-t border-[#E5E7EB] bg-white flex items-center justify-between gap-2 text-[12px] text-[#4B5563] shrink-0">
         <span className="tabular-nums font-medium">
           Page {page} of {totalPages}
         </span>

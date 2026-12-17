@@ -560,8 +560,8 @@ export function ClientDetailsPane({
 
   const containerClass =
     variant === 'sidebar'
-      ? 'w-[276px] xl:w-[312px] shrink-0 bg-[#F6F7F8] border-l border-[#E5E7EB] flex flex-col min-h-0'
-      : 'w-full flex-1 h-full bg-[#F6F7F8] flex flex-col min-h-0'
+      ? 'te-pane te-pane-details w-[276px] xl:w-[312px] shrink-0 bg-[#F6F7F8] border-l border-[#E5E7EB] flex flex-col min-h-0'
+      : 'te-pane te-pane-details w-full flex-1 h-full bg-[#F6F7F8] flex flex-col min-h-0'
 
   if (!lead) {
     return (
@@ -646,7 +646,7 @@ export function ClientDetailsPane({
 
   return (
     <aside aria-label="Client Details" className={containerClass}>
-      <div className="bg-white border-b border-[#E5E7EB] px-4 py-3.5 shrink-0 space-y-2 sticky top-0 z-10">
+      <div className="te-pane-header bg-white border-b border-[#E5E7EB] px-4 py-3.5 shrink-0 space-y-2 sticky top-0 z-10">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[#111827]">
             Client Details
@@ -715,7 +715,7 @@ export function ClientDetailsPane({
         />
       ) : (
         <div className="flex-1 overflow-y-auto te-scroll-pane p-3 space-y-2.5">
-          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+          <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
             <SectionHeading>Contact</SectionHeading>
             <dl className="divide-y divide-[#F3F5F7]">
               <DetailRow label="Lead ID" value={lead.lead_code ?? lead.id} />
@@ -786,7 +786,7 @@ export function ClientDetailsPane({
             )}
           </section>
 
-          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+          <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
             <SectionHeading>Occupation &amp; Service</SectionHeading>
             <dl className="divide-y divide-[#F3F5F7]">
               <DetailRow label="Occupation" value={lead.occupation} />
@@ -820,7 +820,7 @@ export function ClientDetailsPane({
             </dl>
           </section>
 
-          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+          <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
             <SectionHeading>Location</SectionHeading>
             <dl className="divide-y divide-[#F3F5F7]">
               <DetailRow label="City" value={lead.city} />
@@ -831,7 +831,7 @@ export function ClientDetailsPane({
             </dl>
           </section>
 
-          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
+          <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
             <SectionHeading>Static Note</SectionHeading>
             <div
               className={`rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words ${
@@ -842,7 +842,7 @@ export function ClientDetailsPane({
             </div>
           </section>
 
-          <section className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-3">
+          <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-3">
             <div>
               <SectionHeading>Access &amp; Ownership</SectionHeading>
               <dl className="divide-y divide-[#F3F5F7]">

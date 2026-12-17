@@ -68,15 +68,15 @@ function NavRow({
       type="button"
       onClick={onClick}
       aria-current={selected ? 'page' : undefined}
-      className={`te-btn group relative w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+      className={`te-btn te-nav-item group relative w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
         selected
-          ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE] font-semibold'
+          ? 'te-nav-item-selected bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE] font-semibold'
           : 'border-transparent text-[#1F2937] font-medium hover:bg-white hover:border-[#E5E7EB] hover:text-[#111827]'
       }`}
     >
       {selected && (
         <span
-          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-[#0A66FF]"
+          className="te-nav-indicator absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-[#0A66FF]"
           aria-hidden="true"
         />
       )}
@@ -105,11 +105,11 @@ function NavRow({
 
       {countText !== undefined && (
         <span
-          className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+          className={`te-nav-count shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
             urgentCount
-              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+              ? 'te-nav-count-urgent bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
               : selected
-                ? 'bg-white/95 border-[#BFDBFE] text-[#0A66FF]'
+                ? 'te-nav-count-selected bg-white/95 border-[#BFDBFE] text-[#0A66FF]'
                 : 'bg-white border-[#E5E7EB] text-[#4B5563]'
           }`}
         >
@@ -179,7 +179,7 @@ export function StatusNavRail({
     return (
       <nav
         aria-label="Lead Views and Pipeline Status"
-        className="w-full bg-[#FAFBFB] border-b border-[#E5E7EB] px-3 py-2 flex items-center gap-1.5 overflow-x-auto overscroll-x-contain shrink-0"
+        className="te-pane te-pane-strip w-full bg-[#FAFBFB] border-b border-[#E5E7EB] px-3 py-2 flex items-center gap-1.5 overflow-x-auto overscroll-x-contain shrink-0"
       >
         {metricsError && !isMetricsLoading && onRetryMetrics && (
           <button
@@ -200,9 +200,9 @@ export function StatusNavRail({
               type="button"
               onClick={() => onSelectFilter(item.filter)}
               aria-current={selected ? 'page' : undefined}
-              className={`te-btn shrink-0 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
+              className={`te-btn te-strip-item shrink-0 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
                 selected
-                  ? 'bg-[#EFF6FF] border-[#0A66FF] text-[#0A66FF] font-semibold'
+                  ? 'te-strip-item-selected bg-[#EFF6FF] border-[#0A66FF] text-[#0A66FF] font-semibold'
                   : item.urgent
                     ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] font-medium'
                     : 'bg-white border-[#E5E7EB] text-[#111827] font-medium hover:border-[#BFDBFE]'
@@ -229,7 +229,7 @@ export function StatusNavRail({
   return (
     <aside
       aria-label="Lead Views and Pipeline Status"
-      className="w-[176px] xl:w-[212px] shrink-0 bg-[#FAFBFB] border-r border-[#E5E7EB] flex flex-col justify-between overflow-y-auto te-scroll-pane px-2.5 py-3 select-none"
+      className="te-pane te-pane-rail w-[176px] xl:w-[212px] shrink-0 bg-[#FAFBFB] border-r border-[#E5E7EB] flex flex-col justify-between overflow-y-auto te-scroll-pane px-2.5 py-3 select-none"
     >
       <div className="space-y-4">
         {metricsError && !isMetricsLoading && (

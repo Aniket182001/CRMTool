@@ -92,9 +92,9 @@ export function UniversalSearchBar({
   return (
     <div className="relative flex items-center">
       <div
-        className={`h-9 rounded-lg border bg-white flex items-center overflow-hidden transition-[width,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+        className={`te-header-search h-9 rounded-lg border bg-white flex items-center overflow-hidden transition-[width,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
           isExpanded
-            ? 'w-[240px] sm:w-[300px] lg:w-[340px] border-[#0A66FF] shadow-xs ring-2 ring-[#1FA2FF]/20'
+            ? 'te-header-search-open w-[240px] sm:w-[300px] lg:w-[340px] border-[#0A66FF] shadow-xs ring-2 ring-[#1FA2FF]/20'
             : 'w-9 border-[#E5E7EB] hover:border-[#0A66FF]/50'
         }`}
       >
@@ -112,7 +112,7 @@ export function UniversalSearchBar({
             aria-label="Open universal search"
             aria-expanded="false"
             title="Universal search (Phone, Email, or Lead ID)"
-            className="te-btn w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] transition-colors cursor-pointer"
+            className="te-btn te-header-search-btn w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] transition-colors cursor-pointer"
           >
             <SearchIcon className="h-4 w-4" />
           </button>
@@ -155,7 +155,7 @@ export function UniversalSearchBar({
         <div
           role="region"
           aria-label="Universal search results"
-          className="absolute right-0 top-full mt-2 w-[310px] sm:w-[370px] z-50 rounded-xl border border-[#E5E7EB] bg-white shadow-lg overflow-hidden"
+          className="te-menu-surface absolute right-0 top-full mt-2 w-[310px] sm:w-[370px] z-50 rounded-xl border border-[#E5E7EB] bg-white shadow-lg overflow-hidden"
         >
           <div className="px-3.5 py-2 border-b border-[#EEF1F4] flex items-center justify-between gap-2 bg-[#F8FAFC]">
             <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4B5563]">

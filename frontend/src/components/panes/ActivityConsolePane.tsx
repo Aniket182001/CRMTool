@@ -26,7 +26,6 @@ import {
 import { getErrorMessage } from '../../utils/errors'
 import { EmptyState } from '../common/EmptyState'
 import {
-  ActivityIcon,
   ArchiveIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -54,22 +53,20 @@ interface ActivityConsolePaneProps {
   compactHeader?: boolean
 }
 
-type ConsoleTab = TimelineEntryType | 'services'
+type ConsoleTab = 'comment' | 'services'
 
 const TIMELINE_PAGE_SIZE = 50
 
 const CONSOLE_TAB_OPTIONS: ReadonlyArray<{
   value: ConsoleTab
   label: string
-  Icon: typeof LayersIcon
+  Icon: typeof CommentIcon
 }> = [
-  { value: 'all', label: 'All', Icon: LayersIcon },
   { value: 'comment', label: 'Comments', Icon: CommentIcon },
-  { value: 'activity', label: 'Activity', Icon: ActivityIcon },
   { value: 'services', label: 'Services', Icon: TemplateIcon },
 ]
 
-function StatusFollowUpBar({
+function LeadActionComposer({
   organizationId,
   lead,
   onSuccess,
@@ -77,22 +74,31 @@ function StatusFollowUpBar({
 }: {
   organizationId: string
   lead: Lead
-  onSuccess: (updated: Lead) => void
+  onSuccess: (result: { updatedLead?: Lead; createdComment?: LeadTimelineItem }) => void
   onLeadNotFound?: (leadId: string) => void
 }) {
+  const leadSyncKey = `${lead.id}:${lead.status}:${lead.next_follow_up ?? ''}`
+  const [syncedLeadKey, setSyncedLeadKey] = useState(leadSyncKey)
   const [statusDraft, setStatusDraft] = useState<LeadStatus>(lead.status)
   const [followUpDraft, setFollowUpDraft] = useState<string>(() =>
     utcIsoToLocalInput(lead.next_follow_up),
   )
-  const [isSaving, setIsSaving] = useState(false)
+  const [content, setContent] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const canEdit = lead.current_user_permission !== 'VIEW'
+  if (syncedLeadKey !== leadSyncKey) {
+    setSyncedLeadKey(leadSyncKey)
+    setStatusDraft(lead.status)
+    setFollowUpDraft(utcIsoToLocalInput(lead.next_follow_up))
+  }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!canEdit || isSaving) return
+  const canEdit = lead.current_user_permission !== 'VIEW'
+  const isArchived = lead.archived_at !== null
+
+  async function submitAction() {
+    if (!canEdit || isSubmitting) return
     setError(null)
     setNotice(null)
 
@@ -112,43 +118,96 @@ function StatusFollowUpBar({
       payload.next_follow_up = nextIso
     }
 
-    if (Object.keys(payload).length === 0) {
-      setNotice('No status or follow-up changes to save.')
+    const trimmedComment = isArchived ? '' : content.trim()
+    if (trimmedComment.length > 5000) {
+      setError('Comment cannot exceed 5,000 characters.')
       return
     }
 
-    setIsSaving(true)
+    const hasLeadChanges = Object.keys(payload).length > 0
+    const hasComment = trimmedComment.length > 0
+
+    if (!hasLeadChanges && !hasComment) {
+      setNotice(
+        isArchived
+          ? 'No status or follow-up changes to save.'
+          : 'Add a comment or change status / follow-up to save.',
+      )
+      return
+    }
+
+    setIsSubmitting(true)
+    let updatedLead: Lead | undefined
+    let createdComment: LeadTimelineItem | undefined
+
     try {
-      const updated = await updateLead(organizationId, lead.id, payload)
-      setNotice('Status / follow-up updated.')
-      onSuccess(updated)
+      if (hasLeadChanges) {
+        updatedLead = await updateLead(organizationId, lead.id, payload)
+      }
+      if (hasComment) {
+        createdComment = await createLeadComment(organizationId, lead.id, {
+          content: trimmedComment,
+        })
+        setContent('')
+      }
+
+      if (updatedLead && createdComment) {
+        setNotice('Status / follow-up updated and comment posted.')
+      } else if (updatedLead) {
+        setNotice('Status / follow-up updated.')
+      }
+
+      onSuccess({ updatedLead, createdComment })
     } catch (err) {
+      if (updatedLead) {
+        onSuccess({ updatedLead })
+      }
       if (err instanceof ApiError && err.status === 404) {
         onLeadNotFound?.(lead.id)
       }
-      setError(getErrorMessage(err, 'Failed to update status or follow-up.'))
+      setError(
+        getErrorMessage(
+          err,
+          updatedLead
+            ? 'Status updated, but failed to post comment.'
+            : 'Unable to save update or post comment.',
+        ),
+      )
     } finally {
-      setIsSaving(false)
+      setIsSubmitting(false)
+    }
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitAction()
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      void submitAction()
     }
   }
 
   if (!canEdit) {
     return (
-      <div className="px-5 py-3 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12px] text-[#4B5563]">
+      <div className="px-5 py-3.5 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12.5px] text-[#4B5563]">
         <LockIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
-        <span>Status and follow-up controls are locked for view-only access.</span>
+        <span>View-only permission — status updates and commenting are disabled on this lead.</span>
       </div>
     )
   }
 
   return (
     <form
-      onSubmit={(e) => void handleSubmit(e)}
-      aria-label="Update lead status and next follow-up"
-      className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2"
+      onSubmit={handleFormSubmit}
+      aria-label="Update lead status, follow-up, and post comment"
+      className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2.5"
     >
-      <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
-        <div className="min-w-[115px] flex-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="min-w-0">
           <label
             htmlFor="te-lead-status-select"
             className="block text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563] mb-1"
@@ -164,7 +223,7 @@ function StatusFollowUpBar({
               setError(null)
               setNotice(null)
             }}
-            disabled={isSaving}
+            disabled={isSubmitting}
             className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
           >
             {LEAD_STATUSES.map((status) => (
@@ -175,7 +234,7 @@ function StatusFollowUpBar({
           </select>
         </div>
 
-        <div className="min-w-[170px] flex-[1.35]">
+        <div className="min-w-0">
           <div className="flex items-center justify-between mb-1 gap-1">
             <label
               htmlFor="te-next-followup-input"
@@ -191,7 +250,7 @@ function StatusFollowUpBar({
                   setError(null)
                   setNotice(null)
                 }}
-                disabled={isSaving}
+                disabled={isSubmitting}
                 className="text-[11px] font-semibold text-[#0A66FF] hover:text-[#111827] hover:underline cursor-pointer shrink-0"
               >
                 Clear
@@ -208,20 +267,66 @@ function StatusFollowUpBar({
               setError(null)
               setNotice(null)
             }}
-            disabled={isSaving}
+            disabled={isSubmitting}
             className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
           />
         </div>
-
-        <button
-          type="submit"
-          disabled={isSaving}
-          aria-label="Update status and follow-up"
-          className="te-btn ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          {isSaving ? 'Updating...' : 'Update Status'}
-        </button>
       </div>
+
+      {isArchived ? (
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center gap-2 text-[12px] text-[#4B5563]">
+            <ArchiveIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+            <span>This lead is archived. Restore it to post new comments.</span>
+          </div>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="te-btn te-btn-dark ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {isSubmitting ? 'Saving...' : 'Save & Post'}
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
+          <div className="flex-1 min-w-[180px]">
+            {content.length > 4500 && (
+              <div className="flex justify-end mb-1">
+                <span className="text-[11px] tabular-nums text-[#6B7280]">
+                  {content.trim().length}/5000
+                </span>
+              </div>
+            )}
+            <textarea
+              id="te-comment-composer"
+              name="content"
+              rows={1}
+              maxLength={5000}
+              value={content}
+              onChange={(e) => {
+                setContent(e.target.value)
+                if (error) setError(null)
+                if (notice) setNotice(null)
+              }}
+              onKeyDown={handleKeyDown}
+              disabled={isSubmitting}
+              aria-label="Comment or note"
+              placeholder="Add a call summary or note... (Ctrl/Cmd + Enter to save & post)"
+              aria-invalid={error ? 'true' : undefined}
+              className={`te-input block w-full h-[36px] min-h-[36px] max-h-[160px] resize-y rounded-lg border bg-[#F8FAFC] focus:bg-white px-3 py-[7px] text-[12.5px] leading-[20px] text-[#111827] placeholder:text-[#6B7280] transition-colors ${
+                error ? 'border-[#DC2626]' : 'border-[#E5E7EB]'
+              }`}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="te-btn te-btn-dark ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {isSubmitting ? 'Saving...' : 'Save & Post'}
+          </button>
+        </div>
+      )}
 
       {(error || notice) && (
         <div
@@ -230,140 +335,6 @@ function StatusFollowUpBar({
           className={`text-[12px] ${error ? 'text-[#B91C1C]' : 'text-[#15803D]'}`}
         >
           {error ?? notice}
-        </div>
-      )}
-    </form>
-  )
-}
-
-function CommentComposer({
-  organizationId,
-  lead,
-  onCommentPosted,
-  onLeadNotFound,
-}: {
-  organizationId: string
-  lead: Lead
-  onCommentPosted: (created: LeadTimelineItem) => void
-  onLeadNotFound?: (leadId: string) => void
-}) {
-  const [content, setContent] = useState('')
-  const [isPosting, setIsPosting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const isArchived = lead.archived_at !== null
-  const isViewOnly = lead.current_user_permission === 'VIEW'
-
-  async function submitComment() {
-    if (isArchived || isViewOnly || isPosting) return
-    const trimmed = content.trim()
-    if (!trimmed) {
-      setError('Please enter a comment before posting.')
-      return
-    }
-    if (trimmed.length > 5000) {
-      setError('Comment cannot exceed 5,000 characters.')
-      return
-    }
-
-    setError(null)
-    setIsPosting(true)
-    try {
-      const created = await createLeadComment(organizationId, lead.id, { content: trimmed })
-      setContent('')
-      onCommentPosted(created)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        onLeadNotFound?.(lead.id)
-      }
-      setError(getErrorMessage(err, 'Unable to post comment.'))
-    } finally {
-      setIsPosting(false)
-    }
-  }
-
-  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void submitComment()
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing) return
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-      event.preventDefault()
-      void submitComment()
-    }
-  }
-
-  if (isArchived) {
-    return (
-      <div className="px-5 py-3.5 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12.5px] text-[#4B5563]">
-        <ArchiveIcon className="h-4 w-4 shrink-0 text-[#6B7280]" />
-        <span>This lead is archived. Restore it to post new comments.</span>
-      </div>
-    )
-  }
-
-  if (isViewOnly) {
-    return (
-      <div className="px-5 py-3.5 border-t border-[#E5E7EB] bg-[#F8FAFC] flex items-center gap-2 text-[12.5px] text-[#4B5563]">
-        <LockIcon className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
-        <span>View-only permission — commenting is disabled on this lead.</span>
-      </div>
-    )
-  }
-
-  return (
-    <form
-      onSubmit={handleFormSubmit}
-      aria-label="Post lead comment"
-      className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <label
-          htmlFor="te-comment-composer"
-          className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[#4B5563]"
-        >
-          New Comment
-        </label>
-        {content.length > 4500 && (
-          <span className="text-[11px] tabular-nums text-[#6B7280]">
-            {content.trim().length}/5000
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
-        <textarea
-          id="te-comment-composer"
-          name="content"
-          rows={2}
-          maxLength={5000}
-          value={content}
-          onChange={(e) => {
-            setContent(e.target.value)
-            if (error) setError(null)
-          }}
-          onKeyDown={handleKeyDown}
-          disabled={isPosting}
-          placeholder="Add a call summary or note... (Ctrl/Cmd + Enter to post)"
-          aria-invalid={error ? 'true' : undefined}
-          className={`te-input flex-1 min-w-[180px] min-h-[54px] max-h-[160px] resize-y rounded-lg border bg-[#F8FAFC] focus:bg-white px-3 py-2 text-[12.5px] leading-snug text-[#111827] placeholder:text-[#6B7280] transition-colors ${
-            error ? 'border-[#DC2626]' : 'border-[#E5E7EB]'
-          }`}
-        />
-        <button
-          type="submit"
-          disabled={isPosting}
-          className="te-btn ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          {isPosting ? 'Posting...' : 'Post Comment'}
-        </button>
-      </div>
-
-      {error && (
-        <div role="status" aria-live="polite" className="text-[12px] text-[#B91C1C]">
-          {error}
         </div>
       )}
     </form>
@@ -381,7 +352,7 @@ export function ActivityConsolePane({
   onOpenDetailsDrawer,
   compactHeader = false,
 }: ActivityConsolePaneProps) {
-  const [activeTab, setActiveTab] = useState<ConsoleTab>('all')
+  const [activeTab, setActiveTab] = useState<ConsoleTab>('comment')
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc')
   const [page, setPage] = useState(1)
   const [refreshNonce, setRefreshNonce] = useState(0)
@@ -415,7 +386,7 @@ export function ActivityConsolePane({
     error: null,
   })
 
-  const entryType: TimelineEntryType = activeTab === 'services' ? 'all' : activeTab
+  const entryType: TimelineEntryType = 'comment'
 
   const queryKey = useMemo(
     () =>
@@ -519,24 +490,29 @@ export function ActivityConsolePane({
     setPage(1)
   }
 
-  function handleCommentPosted(created: LeadTimelineItem) {
-    if (activeTab === 'activity' || activeTab === 'services') {
-      setActiveTab('all')
+  function handleComposerSuccess({
+    updatedLead,
+    createdComment,
+  }: {
+    updatedLead?: Lead
+    createdComment?: LeadTimelineItem
+  }) {
+    if (updatedLead) {
+      onLeadUpdated(updatedLead)
     }
-    setPage(1)
-    setRefreshNonce((n) => n + 1)
-    if (sortOrder === 'desc' && page === 1 && activeTab !== 'activity') {
-      setTimelineState((prev) => ({
-        ...prev,
-        items: [created, ...prev.items.filter((item) => item.id !== created.id)],
-        total: prev.total + 1,
-        error: null,
-      }))
+    if (createdComment) {
+      if (activeTab === 'services') {
+        setActiveTab('comment')
+      }
+      if (sortOrder === 'desc' && page === 1 && activeTab === 'comment') {
+        setTimelineState((prev) => ({
+          ...prev,
+          items: [createdComment, ...prev.items.filter((item) => item.id !== createdComment.id)],
+          total: prev.total + 1,
+          error: null,
+        }))
+      }
     }
-  }
-
-  function handleStatusFollowUpUpdated(updated: Lead) {
-    onLeadUpdated(updated)
     setPage(1)
     setRefreshNonce((n) => n + 1)
   }
@@ -582,9 +558,9 @@ export function ActivityConsolePane({
   return (
     <main
       aria-label="Lead Activity and Follow-Up Workspace"
-      className="flex-1 min-w-0 lg:min-w-[320px] xl:min-w-[360px] flex flex-col min-h-0 bg-[#F6F7F8]"
+      className="te-pane te-pane-console flex-1 min-w-0 lg:min-w-[320px] xl:min-w-[360px] flex flex-col min-h-0 bg-[#F6F7F8]"
     >
-      <div className="bg-white border-b border-[#E5E7EB] px-4 xl:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+      <div className="te-pane-header bg-white border-b border-[#E5E7EB] px-4 xl:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         {!compactHeader && (
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -639,7 +615,7 @@ export function ActivityConsolePane({
                   onClick={() => handleTabChange(option.value)}
                   className={`te-btn inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-all cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] text-white shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95'
+                      ? 'te-tab-active bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] text-white shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95'
                       : 'text-[#4B5563] hover:text-[#111827] hover:bg-white/70'
                   }`}
                 >
@@ -703,7 +679,7 @@ export function ActivityConsolePane({
                   onClick={() => setIsAddServiceOpen(true)}
                   aria-label="Add services or products"
                   title="Add services or products"
-                  className="te-btn h-8 w-8 rounded-full flex items-center justify-center bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 text-white transition-all cursor-pointer shrink-0"
+                  className="te-btn te-btn-accent h-8 w-8 rounded-full flex items-center justify-center bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 text-white transition-all cursor-pointer shrink-0"
                 >
                   <PlusIcon className="h-4 w-4" />
                 </button>
@@ -767,7 +743,7 @@ export function ActivityConsolePane({
                   </div>
                 )}
 
-                <div className="rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.03)] overflow-hidden">
+                <div className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.03)] overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-left">
                       <thead>
@@ -921,12 +897,8 @@ export function ActivityConsolePane({
           />
         ) : timelineState.items.length === 0 ? (
           <EmptyState
-            title="No timeline entries yet"
-            description={
-              entryType === 'all'
-                ? 'Comments and lead updates will appear here chronologically.'
-                : `No ${entryType} entries recorded for this lead.`
-            }
+            title="No comments yet"
+            description="Comments and notes for this lead will appear here chronologically."
           />
         ) : (
           <>
@@ -943,11 +915,12 @@ export function ActivityConsolePane({
               </div>
             )}
 
-            {timelineState.items.map((item) =>
-              item.kind === 'comment' ? (
+            {timelineState.items
+              .filter((item) => item.kind === 'comment')
+              .map((item) => (
                 <article
                   key={`comment-${item.id}`}
-                  className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
+                  className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
                 >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <div className="flex items-center gap-2 min-w-0">
@@ -975,36 +948,7 @@ export function ActivityConsolePane({
                     {item.content}
                   </p>
                 </article>
-              ) : (
-                <div
-                  key={`activity-${item.id}`}
-                  className="flex items-start justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-[12.5px] text-[#4B5563] shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span
-                      className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-md border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] shrink-0"
-                      aria-hidden="true"
-                    >
-                      <ActivityIcon className="h-3 w-3" />
-                    </span>
-                    <div className="min-w-0">
-                      <span className="text-[#1F2937] break-words">{item.content}</span>
-                      {item.actor_name && (
-                        <span className="ml-1.5 text-[11.5px] text-[#6B7280]">
-                          — {item.actor_name}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <time
-                    dateTime={item.created_at}
-                    className="text-[11px] tabular-nums shrink-0 mt-0.5 text-[#6B7280]"
-                  >
-                    {formatDisplayDateTime(item.created_at)}
-                  </time>
-                </div>
-              ),
-            )}
+              ))}
 
             {totalPages > 1 && (
               <div className="pt-2 flex items-center justify-between text-[12px] text-[#4B5563]">
@@ -1037,19 +981,12 @@ export function ActivityConsolePane({
         )}
       </div>
 
-      <div className="shrink-0 bg-white">
-        <StatusFollowUpBar
-          key={`${lead.id}:${lead.status}:${lead.next_follow_up ?? ''}`}
-          organizationId={organizationId}
-          lead={lead}
-          onSuccess={handleStatusFollowUpUpdated}
-          onLeadNotFound={onLeadNotFound}
-        />
-        <CommentComposer
+      <div className="te-composer-shell shrink-0 bg-white">
+        <LeadActionComposer
           key={lead.id}
           organizationId={organizationId}
           lead={lead}
-          onCommentPosted={handleCommentPosted}
+          onSuccess={handleComposerSuccess}
           onLeadNotFound={onLeadNotFound}
         />
       </div>

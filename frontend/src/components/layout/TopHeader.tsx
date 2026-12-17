@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import trackEdgeLogo from '../../assets/trackedge-logo.png'
 import { useAuth } from '../../context/auth-context'
+import { useTheme } from '../../context/theme-context'
 import type { UniversalLeadSearchItem } from '../../types/lead'
 import {
+  CheckIcon,
+  ChevronRightIcon,
   ClockAlertIcon,
   LogOutIcon,
   MenuIcon,
-  MoonIcon,
+  PaletteIcon,
   PlusIcon,
   SendIcon,
   TemplateIcon,
@@ -45,9 +48,10 @@ export function TopHeader({
   onToggleRail,
 }: TopHeaderProps) {
   const { user, activeOrg, requestSwitchOrganization, logoutSession } = useAuth()
+  const { themeId, activeTheme, themes, setThemeId } = useTheme()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const [darkThemeNotice, setDarkThemeNotice] = useState(false)
+  const [isThemeListOpen, setIsThemeListOpen] = useState(false)
   const menuContainerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -92,7 +96,7 @@ export function TopHeader({
 
   return (
     <header
-      className="min-h-[56px] w-full bg-white border-b border-[#E5E7EB] px-3 sm:px-5 py-2 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4 shrink-0"
+      className="te-header min-h-[56px] w-full bg-white border-b border-[#E5E7EB] px-3 sm:px-5 py-2 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4 shrink-0"
     >
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         {showRailToggle && onToggleRail && (
@@ -102,7 +106,7 @@ export function TopHeader({
             aria-expanded={!isRailCollapsed}
             aria-label={isRailCollapsed ? 'Show status navigation' : 'Hide status navigation'}
             title={isRailCollapsed ? 'Show status rail' : 'Collapse status rail'}
-            className="te-btn rounded-lg border border-[#E5E7EB] bg-white p-1.5 text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] hover:border-[#D1D5DB] transition-colors cursor-pointer"
+            className="te-btn te-header-control rounded-lg border border-[#E5E7EB] bg-white p-1.5 text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827] hover:border-[#D1D5DB] transition-colors cursor-pointer"
           >
             <MenuIcon className="h-4 w-4" />
           </button>
@@ -111,17 +115,17 @@ export function TopHeader({
         <img
           src={trackEdgeLogo}
           alt="TrackEdge CRM"
-          className="h-6 sm:h-7 w-auto object-contain shrink-0"
+          className="te-header-logo h-6 sm:h-7 w-auto object-contain shrink-0"
         />
-        <span className="h-4 w-px bg-[#E5E7EB] hidden sm:inline-block" aria-hidden="true" />
+        <span className="te-header-divider h-4 w-px bg-[#E5E7EB] hidden sm:inline-block" aria-hidden="true" />
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <span
-            className="text-[13px] sm:text-[14px] font-semibold tracking-[-0.01em] truncate max-w-[115px] sm:max-w-[200px] text-[#111827]"
+            className="te-header-org text-[13px] sm:text-[14px] font-semibold tracking-[-0.01em] truncate max-w-[115px] sm:max-w-[200px] text-[#111827]"
           >
             {activeOrg.organization_name}
           </span>
           <span
-            className={`shrink-0 rounded-md border px-1.5 sm:px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold tracking-wide ${
+            className={`te-header-role shrink-0 rounded-md border px-1.5 sm:px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold tracking-wide ${
               activeOrg.role === 'ADMIN'
                 ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE]'
                 : 'bg-[#F8FAFC] text-[#4B5563] border-[#E5E7EB]'
@@ -134,7 +138,7 @@ export function TopHeader({
               type="button"
               onClick={requestSwitchOrganization}
               title="Switch organization"
-              className="te-btn inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2 sm:px-2.5 py-1 text-[11.5px] sm:text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] hover:border-[#BFDBFE] cursor-pointer shrink-0"
+              className="te-btn te-header-control inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2 sm:px-2.5 py-1 text-[11.5px] sm:text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] hover:border-[#BFDBFE] cursor-pointer shrink-0"
             >
               <TransferIcon className="h-3.5 w-3.5 text-[#0A66FF] shrink-0" />
               <span className="sm:hidden">Switch</span>
@@ -155,10 +159,10 @@ export function TopHeader({
             type="button"
             onClick={onSelectOverdue}
             title="View overdue follow-ups"
-            className={`te-btn inline-flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
+            className={`te-btn te-header-overdue inline-flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
               isOverdueUrgent
-                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
-                : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827]'
+                ? 'te-header-overdue-urgent bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
+                : 'te-header-control bg-white border-[#E5E7EB] text-[#4B5563] hover:bg-[#F8FAFC] hover:text-[#111827]'
             }`}
           >
             <ClockAlertIcon className="h-3.5 w-3.5 shrink-0" />
@@ -171,7 +175,7 @@ export function TopHeader({
           <button
             type="button"
             onClick={onOpenAddLead}
-            className="te-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[12.5px] sm:text-[13px] font-semibold bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] text-white shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 transition-all cursor-pointer"
+            className="te-btn te-btn-accent inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[12.5px] sm:text-[13px] font-semibold bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] text-white shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 transition-all cursor-pointer"
           >
             <PlusIcon className="h-3.5 w-3.5 shrink-0" />
             <span className="sm:hidden">Lead</span>
@@ -182,22 +186,19 @@ export function TopHeader({
         <div ref={menuContainerRef} className="relative">
           <button
             type="button"
-            onClick={() => {
-              setIsMenuOpen((prev) => !prev)
-              setDarkThemeNotice(false)
-            }}
+            onClick={() => setIsMenuOpen((prev) => !prev)}
             aria-label="Open account menu"
             aria-haspopup="menu"
             aria-expanded={isMenuOpen}
             title={`${user.name} (${user.email})`}
-            className={`te-btn w-9 h-9 rounded-full p-[2px] bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] transition-all cursor-pointer ${
+            className={`te-btn te-avatar-ring w-9 h-9 rounded-full p-[2px] bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] transition-all cursor-pointer ${
               isMenuOpen
                 ? 'shadow-[0_0_16px_rgba(31,162,255,0.62),0_2px_8px_rgba(10,102,255,0.32)]'
                 : 'shadow-[0_0_12px_rgba(31,162,255,0.42),0_2px_6px_rgba(10,102,255,0.22)] hover:shadow-[0_0_16px_rgba(31,162,255,0.58),0_3px_8px_rgba(10,102,255,0.3)]'
             }`}
           >
             <span
-              className={`w-full h-full rounded-full flex items-center justify-center text-[12px] font-semibold tracking-tight text-[#111827] transition-colors ${
+              className={`te-avatar-inner w-full h-full rounded-full flex items-center justify-center text-[12px] font-semibold tracking-tight text-[#111827] transition-colors ${
                 isMenuOpen ? 'bg-[#F8FAFC]' : 'bg-white hover:bg-[#F8FAFC]'
               }`}
             >
@@ -209,7 +210,7 @@ export function TopHeader({
             <div
               role="menu"
               aria-label="Account menu"
-              className="absolute right-0 mt-2 w-64 rounded-xl border border-[#E5E7EB] bg-white shadow-lg py-1.5 z-50"
+              className="te-menu-surface absolute right-0 mt-2 w-72 rounded-xl border border-[#E5E7EB] bg-white shadow-lg py-1.5 z-50"
             >
               <div className="px-3.5 py-2.5 border-b border-[#EEF1F4] space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -260,23 +261,78 @@ export function TopHeader({
 
                 <button
                   type="button"
-                  role="menuitem"
-                  onClick={() => setDarkThemeNotice((prev) => !prev)}
-                  className="te-btn w-full px-3.5 py-2 text-left text-[12.5px] font-medium flex items-center justify-between gap-2 text-[#4B5563] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                  aria-expanded={isThemeListOpen}
+                  aria-controls="te-theme-picker-group"
+                  onClick={() => setIsThemeListOpen((prev) => !prev)}
+                  className="te-btn w-full px-3.5 py-2 text-left text-[12.5px] font-medium flex items-center justify-between gap-2 text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <MoonIcon className="h-4 w-4 text-[#6B7280] shrink-0" />
-                    <span>Dark Theme</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <PaletteIcon className="h-4 w-4 text-[#4B5563] shrink-0" />
+                    <span>Theme</span>
                   </span>
-                  <span className="rounded-md bg-[#F8FAFC] border border-[#E5E7EB] px-2 py-0.5 text-[10px] font-semibold text-[#4B5563]">
-                    Coming Soon
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] font-medium text-[#6B7280] truncate max-w-[92px]">
+                      {activeTheme.name}
+                    </span>
+                    <ChevronRightIcon
+                      className={`h-3.5 w-3.5 text-[#6B7280] transition-transform duration-150 ${
+                        isThemeListOpen ? 'rotate-90' : ''
+                      }`}
+                    />
                   </span>
                 </button>
 
-                {darkThemeNotice && (
-                  <p className="px-3.5 pb-1.5 text-[11px] text-[#6B7280]">
-                    Dark theme will be available in the next update.
-                  </p>
+                {isThemeListOpen && (
+                  <div
+                    id="te-theme-picker-group"
+                    role="group"
+                    aria-label="Workspace themes"
+                    className="mx-2 mb-1 mt-0.5 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-1 space-y-0.5"
+                  >
+                    {themes.map((theme) => {
+                      const isSelected = theme.id === themeId
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isSelected}
+                          onClick={() => setThemeId(theme.id)}
+                          className={`te-btn w-full rounded-md px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'te-theme-option-active bg-white shadow-xs text-[#111827] ring-1 ring-[#BFDBFE]'
+                              : 'text-[#1F2937] hover:bg-white/75'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="inline-flex items-center shrink-0 rounded-full border border-black/15 p-[1px] bg-white"
+                              aria-hidden="true"
+                            >
+                              {theme.swatches.map((hex, idx) => (
+                                <span
+                                  key={`${theme.id}-swatch-${idx}`}
+                                  className="h-2.5 w-2.5 rounded-full -ml-0.5 first:ml-0 border border-black/10"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-semibold leading-tight truncate">
+                                {theme.name}
+                              </div>
+                              <div className="text-[10.5px] leading-tight text-[#6B7280] truncate">
+                                {theme.subtitle}
+                              </div>
+                            </div>
+                          </div>
+                          {isSelected && (
+                            <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[#0A66FF]" />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
                 )}
               </div>
 
