@@ -7,14 +7,17 @@ import {
   type Lead,
   type LeadCreate,
   type LeadOccupation,
+  type LeadPaymentStatus,
   type LeadStatus,
 } from '../../types/lead'
 import { localInputToUtcIso } from '../../utils/datetime'
 import { getCompanyFieldLabel, isStudentOccupation, isWorkOccupation } from '../../utils/diff'
 import { getErrorMessage } from '../../utils/errors'
+import { validatePaymentInputs } from '../../utils/payment'
 import { CloseIcon } from '../common/Icons'
 import { ModalDialog } from '../common/ModalDialog'
 import { ServiceTypeInput } from '../common/ServiceTypeInput'
+import { PaymentFieldsSection } from './PaymentTrackingModal'
 
 interface AddLeadModalProps {
   open: boolean
@@ -68,6 +71,9 @@ function AddLeadModalBody({
   const [postalCode, setPostalCode] = useState('')
   const [address, setAddress] = useState('')
   const [notes, setNotes] = useState('')
+  const [paymentStatus, setPaymentStatus] = useState<LeadPaymentStatus>('FULL')
+  const [paidAmountInput, setPaidAmountInput] = useState('')
+  const [remainingAmountInput, setRemainingAmountInput] = useState('')
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -95,6 +101,32 @@ function AddLeadModalBody({
       return
     }
 
+    if (status === 'Enrolled' && !isOrgAdmin) {
+      setError('Only organization admins can create a lead with Enrolled status.')
+      return
+    }
+
+    let paymentFields: Pick<
+      LeadCreate,
+      'payment_status' | 'payment_paid_amount' | 'payment_remaining_amount'
+    > = {}
+    if (isOrgAdmin && status === 'Enrolled') {
+      const paymentCheck = validatePaymentInputs(
+        paymentStatus,
+        paidAmountInput,
+        remainingAmountInput,
+      )
+      if (!paymentCheck.valid) {
+        setError(paymentCheck.error)
+        return
+      }
+      paymentFields = {
+        payment_status: paymentCheck.payment_status,
+        payment_paid_amount: paymentCheck.payment_paid_amount,
+        payment_remaining_amount: paymentCheck.payment_remaining_amount,
+      }
+    }
+
     const payload: LeadCreate = {
       first_name: firstName.trim(),
       last_name: optionalTrim(lastName),
@@ -102,6 +134,7 @@ function AddLeadModalBody({
       phone_2: optionalTrim(phone2),
       email: optionalTrim(email),
       status,
+      ...paymentFields,
       next_follow_up: followUpIso ?? undefined,
       owner_id: isOrgAdmin && ownerId ? ownerId : undefined,
       occupation: occupation || undefined,
@@ -278,11 +311,14 @@ function AddLeadModalBody({
                 className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
                 style={{ borderColor: 'var(--te-border-subtle)' }}
               >
-                {LEAD_STATUSES.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
+                {LEAD_STATUSES.map((item) => {
+                  const restricted = item === 'Enrolled' && !isOrgAdmin
+                  return (
+                    <option key={item} value={item} disabled={restricted}>
+                      {restricted ? `${item} (Admin only)` : item}
+                    </option>
+                  )
+                })}
               </select>
             </div>
 
@@ -301,6 +337,36 @@ function AddLeadModalBody({
                 style={{ borderColor: 'var(--te-border-subtle)' }}
               />
             </div>
+
+            {isOrgAdmin && status === 'Enrolled' && (
+              <div
+                className="sm:col-span-2 rounded-lg border p-3 space-y-2.5 bg-[#F8FAFC]"
+                style={{ borderColor: 'var(--te-border-subtle)' }}
+              >
+                <div className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#4B5563]">
+                  Enrollment Payment Details
+                </div>
+                <PaymentFieldsSection
+                  idPrefix="add-lead-payment"
+                  paymentStatus={paymentStatus}
+                  onPaymentStatusChange={(next) => {
+                    setPaymentStatus(next)
+                    if (error) setError(null)
+                  }}
+                  paidInput={paidAmountInput}
+                  onPaidInputChange={(next) => {
+                    setPaidAmountInput(next)
+                    if (error) setError(null)
+                  }}
+                  remainingInput={remainingAmountInput}
+                  onRemainingInputChange={(next) => {
+                    setRemainingAmountInput(next)
+                    if (error) setError(null)
+                  }}
+                  disabled={isSubmitting}
+                />
+              </div>
+            )}
 
             {isOrgAdmin && (
               <div className="space-y-1">

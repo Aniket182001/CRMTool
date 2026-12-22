@@ -16,6 +16,7 @@ import {
   isWorkOccupation,
 } from '../../utils/diff'
 import { getErrorMessage } from '../../utils/errors'
+import { formatPaymentAmount, getPaymentStatusLabel } from '../../utils/payment'
 import { EmptyState } from '../common/EmptyState'
 import {
   ArchiveIcon,
@@ -31,6 +32,7 @@ import {
 import { ServiceTypeInput } from '../common/ServiceTypeInput'
 import { PermissionBadge } from '../common/StatusBadge'
 import { MessageComposerModal, type MessageSentInfo } from '../modals/MessageComposerModal'
+import { type PaymentConfirmPayload, PaymentTrackingModal } from '../modals/PaymentTrackingModal'
 
 interface ClientDetailsPaneProps {
   organizationId: string
@@ -557,6 +559,9 @@ export function ClientDetailsPane({
   const [sentConfirmation, setSentConfirmation] = useState<
     (MessageSentInfo & { leadId: string }) | null
   >(null)
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false)
+  const [isPaymentSaving, setIsPaymentSaving] = useState(false)
+  const [paymentModalError, setPaymentModalError] = useState<string | null>(null)
 
   const containerClass =
     variant === 'sidebar'
@@ -641,6 +646,26 @@ export function ClientDetailsPane({
       )
     } finally {
       setIsLifecycleSubmitting(false)
+    }
+  }
+
+  async function handleSavePaymentTracking(payload: PaymentConfirmPayload) {
+    if (!lead || isPaymentSaving) return
+    setPaymentModalError(null)
+    setIsPaymentSaving(true)
+    try {
+      const updated = await updateLead(organizationId, lead.id, payload)
+      setIsPaymentModalOpen(false)
+      onLeadUpdated(updated)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setIsPaymentModalOpen(false)
+        onLeadNotFound?.(lead.id)
+        return
+      }
+      setPaymentModalError(getErrorMessage(err, 'Failed to update payment tracking.'))
+    } finally {
+      setIsPaymentSaving(false)
     }
   }
 
@@ -785,6 +810,82 @@ export function ClientDetailsPane({
               </div>
             )}
           </section>
+
+          {isAdmin && (
+            <section
+              aria-label="Payment Tracking"
+              className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#EEF1F4]">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4B5563]">
+                  Payment Tracking
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentModalError(null)
+                    setIsPaymentModalOpen(true)
+                  }}
+                  className="te-btn inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                >
+                  <EditIcon className="h-2.5 w-2.5 text-[#4B5563]" />
+                  {lead.payment_status ? 'Update' : 'Record'}
+                </button>
+              </div>
+              <dl className="divide-y divide-[#F3F5F7]">
+                <div className="py-1.5 flex items-center justify-between gap-3 text-[12.5px]">
+                  <dt className="text-[#4B5563]">Payment Status</dt>
+                  <dd>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                        lead.payment_status === 'FULL'
+                          ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                          : lead.payment_status === 'PARTIAL'
+                            ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
+                            : 'border-[#E5E7EB] bg-[#F8FAFC] text-[#4B5563]'
+                      }`}
+                    >
+                      {getPaymentStatusLabel(lead.payment_status)}
+                    </span>
+                  </dd>
+                </div>
+                <div className="py-1.5 flex items-center justify-between gap-3 text-[12.5px]">
+                  <dt className="text-[#4B5563]">Paid</dt>
+                  <dd className="font-semibold tabular-nums text-[#111827]">
+                    {formatPaymentAmount(lead.payment_paid_amount)}
+                  </dd>
+                </div>
+                <div className="py-1.5 flex items-center justify-between gap-3 text-[12.5px]">
+                  <dt className="text-[#4B5563]">Remaining</dt>
+                  <dd
+                    className={`font-semibold tabular-nums ${
+                      lead.payment_remaining_amount !== null && lead.payment_remaining_amount > 0
+                        ? 'text-[#B45309]'
+                        : lead.payment_status === 'FULL'
+                          ? 'text-[#047857]'
+                          : 'text-[#6B7280]'
+                    }`}
+                  >
+                    {formatPaymentAmount(lead.payment_remaining_amount)}
+                  </dd>
+                </div>
+                {lead.payment_total_amount !== null && (
+                  <div className="py-1.5 flex items-center justify-between gap-3 text-[12.5px]">
+                    <dt className="text-[#4B5563]">Total Fee</dt>
+                    <dd className="font-semibold tabular-nums text-[#111827]">
+                      {formatPaymentAmount(lead.payment_total_amount)}
+                    </dd>
+                  </div>
+                )}
+                {lead.payment_updated_at && (
+                  <DetailRow
+                    label="Last Updated"
+                    value={formatDisplayDateTime(lead.payment_updated_at)}
+                  />
+                )}
+              </dl>
+            </section>
+          )}
 
           <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
             <SectionHeading>Occupation &amp; Service</SectionHeading>
@@ -967,6 +1068,24 @@ export function ClientDetailsPane({
         targetContact={composerTarget?.targetContact ?? ''}
         onClose={() => setComposerTarget(null)}
         onSent={(info) => setSentConfirmation({ leadId: lead.id, ...info })}
+      />
+
+      <PaymentTrackingModal
+        open={isPaymentModalOpen}
+        mode="update"
+        leadName={fullName}
+        initialStatus={lead.payment_status}
+        initialPaidAmount={lead.payment_paid_amount}
+        initialRemainingAmount={lead.payment_remaining_amount}
+        isSubmitting={isPaymentSaving}
+        externalError={paymentModalError}
+        onClose={() => {
+          if (!isPaymentSaving) {
+            setIsPaymentModalOpen(false)
+            setPaymentModalError(null)
+          }
+        }}
+        onConfirm={handleSavePaymentTracking}
       />
     </aside>
   )

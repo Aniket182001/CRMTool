@@ -179,7 +179,7 @@ export function UniversalSearchBar({
               </div>
             ) : activeData?.too_broad ? (
               <div className="px-3.5 py-3.5 text-[12.5px] text-[#4B5563]">
-                Enter a specific phone number (5+ digits), email address (with @), or Lead ID (e.g. LD-2612-HH7V9V).
+                Enter a specific phone number (5+ digits), email address (with @), or Lead ID (e.g. LD0001).
               </div>
             ) : !activeData || activeData.items.length === 0 ? (
               <div className="px-3.5 py-4 text-[12.5px] text-[#6B7280]">
@@ -204,6 +204,13 @@ export function UniversalSearchBar({
                           {displayId}
                         </span>
                       </div>
+                    </div>
+
+                    <div className="text-[12px] truncate text-[#4B5563]">
+                      Owner:{' '}
+                      <span className="font-medium text-[#111827]">
+                        {item.owner_name ?? 'Unknown'}
+                      </span>
                     </div>
 
                     {item.matched_field === 'phone' && item.matched_value && (

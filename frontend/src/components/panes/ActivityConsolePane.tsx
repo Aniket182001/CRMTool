@@ -40,6 +40,7 @@ import {
 } from '../common/Icons'
 import { PermissionBadge, StatusBadge } from '../common/StatusBadge'
 import { AddServiceModal } from '../modals/AddServiceModal'
+import { type PaymentConfirmPayload, PaymentTrackingModal } from '../modals/PaymentTrackingModal'
 
 interface ActivityConsolePaneProps {
   organizationId: string
@@ -87,6 +88,8 @@ function LeadActionComposer({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [isEnrollPaymentOpen, setIsEnrollPaymentOpen] = useState(false)
+  const [enrollPaymentError, setEnrollPaymentError] = useState<string | null>(null)
 
   if (syncedLeadKey !== leadSyncKey) {
     setSyncedLeadKey(leadSyncKey)
@@ -94,14 +97,17 @@ function LeadActionComposer({
     setFollowUpDraft(utcIsoToLocalInput(lead.next_follow_up))
   }
 
+  const isOrgAdmin = lead.current_user_permission === 'ADMIN'
   const canEdit = lead.current_user_permission !== 'VIEW'
   const isArchived = lead.archived_at !== null
+  const leadDisplayName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
 
-  async function submitAction() {
-    if (!canEdit || isSubmitting) return
-    setError(null)
-    setNotice(null)
-
+  function buildDraftSaveRequest(): {
+    payload: LeadUpdate
+    trimmedComment: string
+    hasLeadChanges: boolean
+    hasComment: boolean
+  } | null {
     const payload: LeadUpdate = {}
     if (statusDraft !== lead.status) {
       payload.status = statusDraft
@@ -110,7 +116,7 @@ function LeadActionComposer({
     const nextIso = localInputToUtcIso(followUpDraft)
     if (followUpDraft.trim() !== '' && nextIso === null) {
       setError('Please enter a valid follow-up date and time.')
-      return
+      return null
     }
 
     const originalLocal = utcIsoToLocalInput(lead.next_follow_up)
@@ -121,7 +127,7 @@ function LeadActionComposer({
     const trimmedComment = isArchived ? '' : content.trim()
     if (trimmedComment.length > 5000) {
       setError('Comment cannot exceed 5,000 characters.')
-      return
+      return null
     }
 
     const hasLeadChanges = Object.keys(payload).length > 0
@@ -133,9 +139,18 @@ function LeadActionComposer({
           ? 'No status or follow-up changes to save.'
           : 'Add a comment or change status / follow-up to save.',
       )
-      return
+      return null
     }
 
+    return { payload, trimmedComment, hasLeadChanges, hasComment }
+  }
+
+  async function executeSave(
+    payload: LeadUpdate,
+    trimmedComment: string,
+    hasLeadChanges: boolean,
+    hasComment: boolean,
+  ): Promise<boolean> {
     setIsSubmitting(true)
     let updatedLead: Lead | undefined
     let createdComment: LeadTimelineItem | undefined
@@ -158,6 +173,7 @@ function LeadActionComposer({
       }
 
       onSuccess({ updatedLead, createdComment })
+      return true
     } catch (err) {
       if (updatedLead) {
         onSuccess({ updatedLead })
@@ -165,16 +181,66 @@ function LeadActionComposer({
       if (err instanceof ApiError && err.status === 404) {
         onLeadNotFound?.(lead.id)
       }
-      setError(
-        getErrorMessage(
-          err,
-          updatedLead
-            ? 'Status updated, but failed to post comment.'
-            : 'Unable to save update or post comment.',
-        ),
+      const msg = getErrorMessage(
+        err,
+        updatedLead
+          ? 'Status updated, but failed to post comment.'
+          : 'Unable to save update or post comment.',
       )
+      setError(msg)
+      setEnrollPaymentError(msg)
+      return false
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  async function submitAction() {
+    if (!canEdit || isSubmitting) return
+    setError(null)
+    setNotice(null)
+    setEnrollPaymentError(null)
+
+    const built = buildDraftSaveRequest()
+    if (!built) return
+
+    if (built.payload.status === 'Enrolled' && lead.status !== 'Enrolled') {
+      if (!isOrgAdmin) {
+        setError('Only organization admins are permitted to enroll leads.')
+        return
+      }
+      setIsEnrollPaymentOpen(true)
+      return
+    }
+
+    await executeSave(
+      built.payload,
+      built.trimmedComment,
+      built.hasLeadChanges,
+      built.hasComment,
+    )
+  }
+
+  async function handleConfirmEnrollPayment(paymentPayload: PaymentConfirmPayload) {
+    if (isSubmitting) return
+    setEnrollPaymentError(null)
+    const built = buildDraftSaveRequest()
+    if (!built) {
+      setIsEnrollPaymentOpen(false)
+      return
+    }
+
+    const ok = await executeSave(
+      {
+        ...built.payload,
+        ...paymentPayload,
+      },
+      built.trimmedComment,
+      true,
+      built.hasComment,
+    )
+    if (ok) {
+      setIsEnrollPaymentOpen(false)
     }
   }
 
@@ -201,11 +267,12 @@ function LeadActionComposer({
   }
 
   return (
-    <form
-      onSubmit={handleFormSubmit}
-      aria-label="Update lead status, follow-up, and post comment"
-      className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2.5"
-    >
+    <>
+      <form
+        onSubmit={handleFormSubmit}
+        aria-label="Update lead status, follow-up, and post comment"
+        className="px-4 xl:px-5 py-3 border-t border-[#E5E7EB] bg-white space-y-2.5"
+      >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div className="min-w-0">
           <label
@@ -226,12 +293,20 @@ function LeadActionComposer({
             disabled={isSubmitting}
             className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
           >
-            {LEAD_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
+            {LEAD_STATUSES.map((status) => {
+              const restricted = status === 'Enrolled' && !isOrgAdmin && lead.status !== 'Enrolled'
+              return (
+                <option key={status} value={status} disabled={restricted}>
+                  {restricted ? `${status} (Admin only)` : status}
+                </option>
+              )
+            })}
           </select>
+          {isOrgAdmin && statusDraft === 'Enrolled' && lead.status !== 'Enrolled' && (
+            <p className="mt-1 text-[11px] font-medium text-[#047857]">
+              Payment status will be prompted when you save.
+            </p>
+          )}
         </div>
 
         <div className="min-w-0">
@@ -337,7 +412,26 @@ function LeadActionComposer({
           {error ?? notice}
         </div>
       )}
-    </form>
+      </form>
+
+      <PaymentTrackingModal
+        open={isEnrollPaymentOpen}
+        mode="enroll"
+        leadName={leadDisplayName}
+        initialStatus={lead.payment_status}
+        initialPaidAmount={lead.payment_paid_amount}
+        initialRemainingAmount={lead.payment_remaining_amount}
+        isSubmitting={isSubmitting}
+        externalError={enrollPaymentError}
+        onClose={() => {
+          if (!isSubmitting) {
+            setIsEnrollPaymentOpen(false)
+            setEnrollPaymentError(null)
+          }
+        }}
+        onConfirm={handleConfirmEnrollPayment}
+      />
+    </>
   )
 }
 

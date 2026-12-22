@@ -14,6 +14,7 @@ import {
   SendIcon,
   TemplateIcon,
   TransferIcon,
+  UsersIcon,
 } from '../common/Icons'
 import { UniversalSearchBar } from './UniversalSearchBar'
 
@@ -22,6 +23,8 @@ interface TopHeaderProps {
   onSelectOverdue?: () => void
   onOpenAddLead?: () => void
   onSelectUniversalLead?: (item: UniversalLeadSearchItem) => void
+  onOpenAdminManagement?: () => void
+  isAdminPageActive?: boolean
   onOpenTemplates?: () => void
   onOpenBulkMessaging?: () => void
   showRailToggle?: boolean
@@ -41,6 +44,8 @@ export function TopHeader({
   onSelectOverdue,
   onOpenAddLead,
   onSelectUniversalLead,
+  onOpenAdminManagement,
+  isAdminPageActive = false,
   onOpenTemplates,
   onOpenBulkMessaging,
   showRailToggle = false,
@@ -218,7 +223,8 @@ export function TopHeader({
                     {user.name}
                   </span>
                   <span
-                    className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
+                    data-badge-tone={activeOrg.role === 'ADMIN' ? 'blue' : 'slate'}
+                    className={`te-badge shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
                       activeOrg.role === 'ADMIN'
                         ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE]'
                         : 'bg-[#F8FAFC] text-[#4B5563] border-[#E5E7EB]'
@@ -233,6 +239,28 @@ export function TopHeader({
               </div>
 
               <div className="py-1">
+                {activeOrg.role === 'ADMIN' && onOpenAdminManagement && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenAdminManagement()
+                    }}
+                    className={`te-btn w-full px-3.5 py-2 text-left text-[12.5px] font-medium flex items-center justify-between gap-2 text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer ${
+                      isAdminPageActive ? 'bg-[#EFF6FF]' : ''
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <UsersIcon className="h-4 w-4 text-[#0A66FF] shrink-0" />
+                      <span>Admin Management</span>
+                    </span>
+                    {isAdminPageActive && (
+                      <CheckIcon className="h-3.5 w-3.5 text-[#0A66FF] shrink-0" />
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   role="menuitem"

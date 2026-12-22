@@ -23,6 +23,7 @@ import { BulkMessagingModal } from '../modals/BulkMessagingModal'
 import { ShareAccessModal } from '../modals/ShareAccessModal'
 import { TemplateManagerModal } from '../modals/TemplateManagerModal'
 import { TransferOwnerModal } from '../modals/TransferOwnerModal'
+import { AdminManagementPage } from '../pages/AdminManagementPage'
 import { ActivityConsolePane } from '../panes/ActivityConsolePane'
 import { ClientDetailsPane } from '../panes/ClientDetailsPane'
 import { LeadListPane } from '../panes/LeadListPane'
@@ -125,6 +126,7 @@ export function WorkspaceShell() {
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false)
   const [isTemplateManagerOpen, setIsTemplateManagerOpen] = useState(false)
   const [isBulkMessagingOpen, setIsBulkMessagingOpen] = useState(false)
+  const [activePage, setActivePage] = useState<'crm' | 'admin'>('crm')
   const [bulkInitialTemplateId, setBulkInitialTemplateId] = useState<string | undefined>(undefined)
 
   const metricsQueryKey = `${organizationId}:${metricsNonce}`
@@ -541,15 +543,23 @@ export function WorkspaceShell() {
     <div className="te-workspace h-dvh flex flex-col overflow-hidden bg-[#F6F7F8]">
       <TopHeader
         overdueCount={metrics?.follow_up_metrics.overdue}
-        onSelectOverdue={() => handleSelectFilter({ type: 'overdue' })}
+        onSelectOverdue={() => {
+          setActivePage('crm')
+          handleSelectFilter({ type: 'overdue' })
+        }}
         onOpenAddLead={() => setIsAddModalOpen(true)}
-        onSelectUniversalLead={handleSelectUniversalLead}
+        onSelectUniversalLead={(item) => {
+          setActivePage('crm')
+          handleSelectUniversalLead(item)
+        }}
+        onOpenAdminManagement={isOrgAdmin ? () => setActivePage('admin') : undefined}
+        isAdminPageActive={isOrgAdmin && activePage === 'admin'}
         onOpenTemplates={() => setIsTemplateManagerOpen(true)}
         onOpenBulkMessaging={() => {
           setBulkInitialTemplateId(undefined)
           setIsBulkMessagingOpen(true)
         }}
-        showRailToggle={viewport === 'lg'}
+        showRailToggle={viewport === 'lg' && activePage === 'crm'}
         isRailCollapsed={isRailCollapsed}
         onToggleRail={() => setIsRailCollapsed((prev) => !prev)}
       />
@@ -599,20 +609,33 @@ export function WorkspaceShell() {
         </div>
       )}
 
-      {showStripRail && (
-        <StatusNavRail
-          variant="strip"
-          activeFilter={activeFilter}
-          onSelectFilter={handleSelectFilter}
-          metrics={metrics}
-          archivedTotal={archivedCountState.count}
-          isMetricsLoading={isMetricsLoading}
-          metricsError={metricsError}
-          onRetryMetrics={() => setMetricsNonce((n) => n + 1)}
+      {isOrgAdmin && activePage === 'admin' ? (
+        <AdminManagementPage
+          organizationId={organizationId}
+          organizationName={activeOrg?.organization_name ?? 'Organization'}
+          currentUserId={currentUserId}
+          onBackToWorkspace={() => setActivePage('crm')}
+          onUsersChanged={() => {
+            setMembersNonce((n) => n + 1)
+            setLeadsNonce((n) => n + 1)
+          }}
         />
-      )}
+      ) : (
+        <>
+          {showStripRail && (
+            <StatusNavRail
+              variant="strip"
+              activeFilter={activeFilter}
+              onSelectFilter={handleSelectFilter}
+              metrics={metrics}
+              archivedTotal={archivedCountState.count}
+              isMetricsLoading={isMetricsLoading}
+              metricsError={metricsError}
+              onRetryMetrics={() => setMetricsNonce((n) => n + 1)}
+            />
+          )}
 
-      {viewport === 'mobile' ? (
+          {viewport === 'mobile' ? (
         <div className="flex-1 min-h-0 flex flex-col">
           {showMobileDetail && selectedLead ? (
             <>
@@ -893,6 +916,8 @@ export function WorkspaceShell() {
         initialTemplateId={bulkInitialTemplateId}
         onClose={() => setIsBulkMessagingOpen(false)}
       />
+        </>
+      )}
     </div>
   )
 }

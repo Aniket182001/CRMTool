@@ -10,10 +10,9 @@ function AppGate() {
   if (isInitializing) {
     return (
       <div
-        className="min-h-screen flex items-center justify-center px-4"
-        style={{ backgroundColor: 'var(--te-canvas)' }}
+        className="min-h-screen flex items-center justify-center px-4 bg-[#F6F7F8]"
       >
-        <div className="flex items-center gap-2.5 text-[14px]" style={{ color: 'var(--te-ink-muted)' }}>
+        <div className="flex items-center gap-2.5 text-[14px] text-[#6B7280]">
           <span
             className="inline-block h-4 w-4 rounded-full border-2 border-[#1D5BD6] border-t-transparent animate-spin"
             aria-hidden="true"

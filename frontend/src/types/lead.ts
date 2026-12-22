@@ -26,6 +26,9 @@ export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number]
 export const LEAD_PERMISSIONS = ['VIEW', 'EDIT'] as const
 export type LeadPermission = (typeof LEAD_PERMISSIONS)[number]
 
+export const LEAD_PAYMENT_STATUSES = ['FULL', 'PARTIAL'] as const
+export type LeadPaymentStatus = (typeof LEAD_PAYMENT_STATUSES)[number]
+
 export const CURRENT_USER_PERMISSIONS = ['ADMIN', 'OWNER', 'EDIT', 'VIEW'] as const
 export type CurrentUserPermission = (typeof CURRENT_USER_PERMISSIONS)[number]
 
@@ -48,6 +51,7 @@ export interface UniversalLeadSearchItem {
   id: string
   lead_code: string | null
   full_name: string
+  owner_name: string | null
   matched_field: UniversalSearchField
   matched_value: string | null
   is_archived: boolean
@@ -117,6 +121,12 @@ export interface Lead {
   next_follow_up: string | null
   archived_at: string | null
 
+  payment_status: LeadPaymentStatus | null
+  payment_paid_amount: number | null
+  payment_remaining_amount: number | null
+  payment_total_amount: number | null
+  payment_updated_at: string | null
+
   created_at: string
   updated_at: string
   current_user_permission: CurrentUserPermission | null
@@ -144,6 +154,9 @@ export interface LeadCreate {
   status?: LeadStatus
   notes?: string | null
   next_follow_up?: string | null
+  payment_status?: LeadPaymentStatus | null
+  payment_paid_amount?: number | null
+  payment_remaining_amount?: number | null
 }
 
 export interface LeadUpdate {
@@ -167,6 +180,9 @@ export interface LeadUpdate {
   status?: LeadStatus
   notes?: string | null
   next_follow_up?: string | null
+  payment_status?: LeadPaymentStatus | null
+  payment_paid_amount?: number | null
+  payment_remaining_amount?: number | null
 }
 
 export interface LeadListResponse {

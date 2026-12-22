@@ -83,7 +83,7 @@ export function LoginScreen() {
   }
 
   return (
-    <div className="min-h-dvh w-full bg-white grid grid-cols-1 lg:grid-cols-[1.06fr_0.94fr]">
+    <div className="te-auth-scope min-h-dvh w-full bg-white grid grid-cols-1 lg:grid-cols-[1.06fr_0.94fr]">
       {/* Left side on desktop / top compact card on narrow screens */}
       <LoginFeaturePanel />
 

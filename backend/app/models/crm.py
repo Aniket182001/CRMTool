@@ -9,6 +9,7 @@ from sqlalchemy import (
     Text,
     Boolean,
     Integer,
+    Numeric,
     DateTime,
     ForeignKey,
     UniqueConstraint,
@@ -97,6 +98,12 @@ class LeadPermission(str, enum.Enum):
     EDIT = "EDIT"
 
 
+class LeadPaymentStatus(str, enum.Enum):
+    """Payment completion status for a lead."""
+    FULL = "FULL"
+    PARTIAL = "PARTIAL"
+
+
 class Organization(Base):
     """Organization entity representing a customer or tenant."""
     __tablename__ = "organizations"
@@ -116,6 +123,18 @@ class Organization(Base):
     leads: Mapped[List["Lead"]] = relationship(
         "Lead", back_populates="organization", cascade="all, delete-orphan"
     )
+
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
 
     def __repr__(self) -> str:
         return f"<Organization id={self.id} slug={self.slug}>"
@@ -155,6 +174,18 @@ class User(Base):
         "UserEmailList", back_populates="user", cascade="all, delete-orphan"
     )
 
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
+
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email}>"
 
@@ -186,6 +217,18 @@ class OrganizationMembership(Base):
         UniqueConstraint("organization_id", "user_id", name="uq_org_membership_org_user"),
         Index("ix_org_membership_role", "organization_id", "role"),
     )
+
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
 
     def __repr__(self) -> str:
         return f"<OrgMembership org={self.organization_id} user={self.user_id} role={self.role}>"
@@ -243,6 +286,18 @@ class Lead(Base):
         DateTime(timezone=True), nullable=True, default=None, index=True
     )
 
+    # Admin payment tracking
+    payment_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    payment_paid_amount: Mapped[Optional[float]] = mapped_column(
+        Numeric(12, 2, asdecimal=False), nullable=True
+    )
+    payment_remaining_amount: Mapped[Optional[float]] = mapped_column(
+        Numeric(12, 2, asdecimal=False), nullable=True
+    )
+    payment_updated_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -274,6 +329,18 @@ class Lead(Base):
         Index("ix_leads_org_followup", "organization_id", "next_follow_up"),
         Index("ix_leads_org_archived", "organization_id", "archived_at"),
     )
+
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
 
     def __repr__(self) -> str:
         return f"<Lead id={self.id} org={self.organization_id} status={self.status}>"
@@ -308,6 +375,18 @@ class LeadAccess(Base):
         Index("ix_lead_access_user_permission", "user_id", "permission"),
     )
 
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
+
     def __repr__(self) -> str:
         return f"<LeadAccess lead={self.lead_id} user={self.user_id} perm={self.permission}>"
 
@@ -340,6 +419,18 @@ class LeadActivity(Base):
         Index("ix_lead_activities_lead_created", "lead_id", "created_at"),
     )
 
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
+
     def __repr__(self) -> str:
         return f"<LeadActivity id={self.id} lead={self.lead_id} type={self.activity_type}>"
 
@@ -371,6 +462,18 @@ class LeadComment(Base):
         CheckConstraint("length(trim(content)) > 0", name="ck_lead_comments_content_nonempty"),
         Index("ix_lead_comments_lead_created_id", "lead_id", "created_at", "id"),
     )
+
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
 
     def __repr__(self) -> str:
         return f"<LeadComment id={self.id} lead={self.lead_id}>"
@@ -405,6 +508,18 @@ class LeadService(Base):
         Index("ix_lead_services_org_name", "organization_id", "service_name"),
     )
 
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
+
     def __repr__(self) -> str:
         return f"<LeadService id={self.id} lead={self.lead_id} service={self.service_name}>"
 
@@ -438,6 +553,18 @@ class UserMessageTemplate(Base):
         Index("ix_user_templates_user_channel_updated", "user_id", "channel", "updated_at"),
     )
 
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
+
     def __repr__(self) -> str:
         return f"<UserMessageTemplate id={self.id} user={self.user_id} channel={self.channel} name={self.name}>"
 
@@ -466,6 +593,18 @@ class UserEmailList(Base):
         CheckConstraint("length(trim(name)) > 0", name="ck_user_email_lists_name_nonempty"),
         Index("ix_user_email_lists_user_updated", "user_id", "updated_at"),
     )
+
+    @property
+    def payment_total_amount(self) -> Optional[float]:
+        """Computed total fee when paid or positive remaining amount has been recorded."""
+        if self.payment_paid_amount is not None:
+            return round(
+                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
+                2,
+            )
+        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
+            return round(float(self.payment_remaining_amount), 2)
+        return None
 
     def __repr__(self) -> str:
         return f"<UserEmailList id={self.id} user={self.user_id} name={self.name}>"

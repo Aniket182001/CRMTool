@@ -5,10 +5,14 @@ import {
   setCachedCsrfToken,
 } from './client'
 import type {
+  CreateOrgUserPayload,
+  DeleteOrgUserResponse,
   LoginRequest,
   LoginResponse,
   LogoutResponse,
+  OrganizationAdminUserItem,
   OrganizationMemberItem,
+  UpdateOrgUserPayload,
   UserMeResponse,
 } from '../types/auth'
 
@@ -59,4 +63,54 @@ export async function listOrganizationMembers(
     method: 'GET',
     signal,
   })
+}
+
+export async function listOrganizationUsersAdmin(
+  organizationId: string,
+  signal?: AbortSignal,
+): Promise<OrganizationAdminUserItem[]> {
+  return apiRequest<OrganizationAdminUserItem[]>(`/organizations/${organizationId}/users`, {
+    method: 'GET',
+    signal,
+  })
+}
+
+export async function createOrganizationUser(
+  organizationId: string,
+  payload: CreateOrgUserPayload,
+): Promise<OrganizationAdminUserItem> {
+  return apiRequest<OrganizationAdminUserItem>(`/organizations/${organizationId}/users`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export async function updateOrganizationUser(
+  organizationId: string,
+  userId: string,
+  payload: UpdateOrgUserPayload,
+): Promise<OrganizationAdminUserItem> {
+  return apiRequest<OrganizationAdminUserItem>(
+    `/organizations/${organizationId}/users/${userId}`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
+  )
+}
+
+export async function deleteOrganizationUser(
+  organizationId: string,
+  userId: string,
+  transferToUserId?: string,
+): Promise<DeleteOrgUserResponse> {
+  const query = transferToUserId
+    ? `?transfer_to_user_id=${encodeURIComponent(transferToUserId)}`
+    : ''
+  return apiRequest<DeleteOrgUserResponse>(
+    `/organizations/${organizationId}/users/${userId}${query}`,
+    {
+      method: 'DELETE',
+    },
+  )
 }

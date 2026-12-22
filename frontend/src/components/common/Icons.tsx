@@ -330,3 +330,21 @@ export function CheckIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
     </svg>
   )
 }
+
+export function UsersIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <circle cx="7.5" cy="6.5" r="2.75" />
+      <path d="M2.75 16c0-2.35 2.13-4 4.75-4s4.75 1.65 4.75 4" strokeLinecap="round" />
+      <circle cx="13.75" cy="7.25" r="2.1" />
+      <path d="M13.5 12.2c2.1.25 3.75 1.6 3.75 3.8" strokeLinecap="round" />
+    </svg>
+  )
+}

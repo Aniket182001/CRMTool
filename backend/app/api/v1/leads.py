@@ -25,7 +25,6 @@ Phase 5 Endpoints:
 import enum
 import logging
 import re
-import secrets
 import uuid
 from datetime import datetime, timezone
 import json
@@ -51,6 +50,7 @@ from app.models.crm import (
     LeadAccess,
     LeadActivity,
     LeadComment,
+    LeadPaymentStatus,
     LeadService,
     MembershipStatus,
     OrganizationMembership,
@@ -138,22 +138,52 @@ def escape_like_term(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-SAFE_LEAD_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-_LEAD_CODE_PREFIX_RE = re.compile(r"^(?:ld-?)?(?:\d{4}-?)?", re.IGNORECASE)
+_SEQUENTIAL_LEAD_CODE_RE = re.compile(r"^LD(\d+)$", re.IGNORECASE)
+_SEARCH_LEAD_CODE_EXACT_RE = re.compile(r"^LD\d{4,}$", re.IGNORECASE)
+_SEARCH_LEAD_CODE_PARTIAL_RE = re.compile(r"^LD\d{1,3}$", re.IGNORECASE)
 
 
-def generate_lead_code(created_at: Optional[datetime] = None) -> str:
-    """Generate an immutable, zero-PII, non-sequential Lead ID: LD-YYMM-XXXXXX."""
-    dt = (created_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    yymm = dt.strftime("%y%m")
-    token = "".join(secrets.choice(SAFE_LEAD_CODE_ALPHABET) for _ in range(6))
-    return f"LD-{yymm}-{token}"
+def format_lead_code(sequence_number: int) -> str:
+    """Format sequential per-organization Lead ID as LD0001..LD9999, expanding to 5+ digits past 9999."""
+    if sequence_number < 1:
+        raise ValueError("Lead ID sequence number must be >= 1")
+    return f"LD{sequence_number:04d}"
+
+
+async def generate_next_lead_code(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    min_sequence: int = 1,
+) -> tuple[str, int]:
+    """Compute the next sequential LD[XXXX] Lead ID within an organization."""
+    rows = (
+        await db.execute(
+            select(Lead.lead_code).where(
+                Lead.organization_id == organization_id,
+                Lead.lead_code.isnot(None),
+            )
+        )
+    ).scalars().all()
+    max_seq = 0
+    for code in rows:
+        if not code:
+            continue
+        match = _SEQUENTIAL_LEAD_CODE_RE.fullmatch(code.strip())
+        if match:
+            seq = int(match.group(1))
+            if seq > max_seq:
+                max_seq = seq
+    next_seq = max(max_seq + 1, min_sequence)
+    return format_lead_code(next_seq), next_seq
 
 
 def _can_match_lead_code(term: str) -> bool:
-    """Allow Lead ID search only when the query includes >= 3 characters of the random token."""
-    remainder = _LEAD_CODE_PREFIX_RE.sub("", term.strip()).replace("-", "")
-    return len(remainder) >= 3
+    """Allow Lead ID matching in org-scoped search for LD + digits (exact 4+ or partial 1-3 digits)."""
+    cleaned = term.strip()
+    return bool(
+        _SEARCH_LEAD_CODE_EXACT_RE.fullmatch(cleaned)
+        or _SEARCH_LEAD_CODE_PARTIAL_RE.fullmatch(cleaned)
+    )
 
 
 def _normalized_phone_expr(col):
@@ -189,11 +219,8 @@ def _classify_universal_query(raw_query: str) -> Optional[Literal["phone", "emai
         return "lead_id"
     except ValueError:
         pass
-    if re.fullmatch(r"[A-Za-z0-9-]+", q) and _can_match_lead_code(q):
-        has_ld_prefix = q.upper().startswith("LD-")
-        has_separator_or_digit = ("-" in q) or any(ch.isdigit() for ch in q)
-        if has_ld_prefix or has_separator_or_digit:
-            return "lead_id"
+    if _SEARCH_LEAD_CODE_EXACT_RE.fullmatch(q):
+        return "lead_id"
     return None
 
 
@@ -299,8 +326,12 @@ def build_org_leads_query(
             Lead.service_type.ilike(pattern, escape="\\"),
             Lead.source_project.ilike(pattern, escape="\\"),
         ]
-        if _can_match_lead_code(term):
-            search_predicates.append(Lead.lead_code.ilike(pattern, escape="\\"))
+        if _SEARCH_LEAD_CODE_EXACT_RE.fullmatch(term):
+            search_predicates.append(func.upper(Lead.lead_code) == term.upper())
+        elif _SEARCH_LEAD_CODE_PARTIAL_RE.fullmatch(term):
+            search_predicates.append(
+                Lead.lead_code.ilike(f"{escape_like_term(term)}%", escape="\\")
+            )
         try:
             parsed_uuid = uuid.UUID(term)
             search_predicates.append(Lead.id == parsed_uuid)
@@ -379,6 +410,12 @@ async def _serialize_leads(
 
         resp = LeadResponse.model_validate(lead)
         resp.current_user_permission = perm
+        if not is_admin:
+            resp.payment_status = None
+            resp.payment_paid_amount = None
+            resp.payment_remaining_amount = None
+            resp.payment_total_amount = None
+            resp.payment_updated_at = None
         serialized.append(resp)
 
     return serialized
@@ -426,6 +463,33 @@ async def create_lead(
     - Non-admins attempting to supply owner_id receive HTTP 403 Forbidden.
     - Invalid, inactive, cross-organization, or suspended owner_id receives HTTP 400 Bad Request.
     """
+    is_admin = (membership.role == OrgRole.ADMIN.value)
+    has_payment_fields = any(
+        val is not None
+        for val in (
+            body.payment_status,
+            body.payment_paid_amount,
+            body.payment_remaining_amount,
+        )
+    )
+    if not is_admin:
+        if body.status == LeadStatus.ENROLLED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only organization admins are permitted to enroll leads",
+            )
+        if has_payment_fields:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only organization admins are permitted to set payment details",
+            )
+
+    if body.status == LeadStatus.ENROLLED and body.payment_status is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Specify whether payment is 100% complete or has an amount remaining when enrolling a lead.",
+        )
+
     target_owner_id = current_user.id
 
     if body.owner_id is not None:
@@ -459,9 +523,26 @@ async def create_lead(
         if isinstance(val, enum.Enum):
             lead_data[key] = val.value
 
+    if has_payment_fields:
+        if lead_data.get("payment_status") is None:
+            rem_val = lead_data.get("payment_remaining_amount")
+            if rem_val is not None and rem_val > 0:
+                lead_data["payment_status"] = LeadPaymentStatus.PARTIAL.value
+                if lead_data.get("payment_paid_amount") is None:
+                    lead_data["payment_paid_amount"] = 0.0
+            else:
+                lead_data["payment_status"] = LeadPaymentStatus.FULL.value
+                lead_data["payment_remaining_amount"] = 0.0
+        lead_data["payment_updated_at"] = datetime.now(timezone.utc)
+
     lead: Optional[Lead] = None
+    min_sequence = 1
     for attempt in range(5):
-        next_code = generate_lead_code()
+        next_code, assigned_seq = await generate_next_lead_code(
+            db,
+            organization_id,
+            min_sequence=min_sequence,
+        )
         candidate = Lead(
             lead_code=next_code,
             organization_id=organization_id,
@@ -488,6 +569,7 @@ async def create_lead(
             break
         except IntegrityError:
             await db.rollback()
+            min_sequence = assigned_seq + 1
             if attempt == 4:
                 logger.exception("Exhausted lead_code retries in org %s", organization_id)
                 raise HTTPException(
@@ -927,8 +1009,7 @@ async def universal_search_leads(
         if parsed_uuid is not None:
             stmt = stmt.where(Lead.id == parsed_uuid)
         else:
-            escaped = escape_like_term(term)
-            stmt = stmt.where(Lead.lead_code.ilike(f"%{escaped}%", escape="\\"))
+            stmt = stmt.where(func.upper(Lead.lead_code) == term.upper())
 
     stmt = stmt.order_by(Lead.updated_at.desc(), Lead.id.desc()).limit(10)
     leads = (await db.execute(stmt)).scalars().all()
@@ -947,6 +1028,14 @@ async def universal_search_leads(
                 )
             )
             shared_ids = set(acc_res.scalars().all())
+
+    owner_ids = {lead.owner_id for lead in leads if lead.owner_id}
+    owner_name_map: Dict[uuid.UUID, str] = {}
+    if owner_ids:
+        owner_rows = (
+            await db.execute(select(User.id, User.name).where(User.id.in_(owner_ids)))
+        ).all()
+        owner_name_map = {row.id: row.name for row in owner_rows}
 
     results: List[UniversalLeadSearchItem] = []
     search_digits = _digits_only(term) if query_type == "phone" else ""
@@ -970,6 +1059,7 @@ async def universal_search_leads(
                 id=lead.id,
                 lead_code=lead.lead_code,
                 full_name=full_name,
+                owner_name=owner_name_map.get(lead.owner_id),
                 matched_field=query_type,
                 matched_value=matched_value,
                 is_archived=(lead.archived_at is not None),
@@ -1051,6 +1141,14 @@ async def update_lead(
             detail="Only organization admins are permitted to update mobile number fields",
         )
 
+    payment_field_names = ("payment_status", "payment_paid_amount", "payment_remaining_amount")
+    has_payment_update = any(name in update_data for name in payment_field_names)
+    if not is_admin and has_payment_update:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only organization admins are permitted to update payment details",
+        )
+
     lead_id = lead.id
 
     # Detect genuine status change before mutating lead attributes
@@ -1064,11 +1162,72 @@ async def update_lead(
         if new_status_val != old_status:
             status_changed = True
 
+    if not is_admin and "status" in update_data and new_status_val == LeadStatus.ENROLLED.value and old_status != LeadStatus.ENROLLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only organization admins are permitted to enroll leads",
+        )
+
+    if (
+        is_admin
+        and status_changed
+        and new_status_val == LeadStatus.ENROLLED.value
+        and update_data.get("payment_status") is None
+        and lead.payment_status is None
+    ):
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Specify whether payment is 100% complete or has an amount remaining when enrolling a lead.",
+        )
+
+    payment_updated = False
+    if is_admin and has_payment_update:
+        raw_p_status = update_data.get("payment_status", lead.payment_status)
+        if isinstance(raw_p_status, enum.Enum):
+            raw_p_status = raw_p_status.value
+        eff_paid = (
+            update_data["payment_paid_amount"]
+            if "payment_paid_amount" in update_data
+            else lead.payment_paid_amount
+        )
+        eff_rem = (
+            update_data["payment_remaining_amount"]
+            if "payment_remaining_amount" in update_data
+            else lead.payment_remaining_amount
+        )
+        if raw_p_status is None:
+            raw_p_status = (
+                LeadPaymentStatus.PARTIAL.value
+                if (eff_rem is not None and float(eff_rem) > 0)
+                else LeadPaymentStatus.FULL.value
+            )
+        if raw_p_status == LeadPaymentStatus.FULL.value:
+            if "payment_remaining_amount" in update_data and eff_rem is not None and float(eff_rem) > 0:
+                raise HTTPException(
+                    status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Remaining amount must be 0 when payment is 100% complete.",
+                )
+            update_data["payment_status"] = LeadPaymentStatus.FULL.value
+            update_data["payment_remaining_amount"] = 0.0
+        elif raw_p_status == LeadPaymentStatus.PARTIAL.value:
+            if eff_rem is None or float(eff_rem) <= 0:
+                raise HTTPException(
+                    status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Remaining amount must be greater than 0 when payment has an amount left.",
+                )
+            if eff_paid is None:
+                update_data["payment_paid_amount"] = 0.0
+            update_data["payment_status"] = LeadPaymentStatus.PARTIAL.value
+        payment_updated = True
+
     for field, value in update_data.items():
         if isinstance(value, enum.Enum):
             setattr(lead, field, value.value)
         else:
             setattr(lead, field, value)
+
+    if payment_updated:
+        lead.payment_updated_at = datetime.now(timezone.utc)
 
     lead.updated_by_id = current_user.id
     lead.updated_at = datetime.now(timezone.utc)
@@ -1106,6 +1265,33 @@ async def update_lead(
             },
         )
         db.add(activity)
+
+    if payment_updated:
+        paid_val = lead.payment_paid_amount
+        rem_val = lead.payment_remaining_amount or 0.0
+        if lead.payment_status == LeadPaymentStatus.FULL.value:
+            desc = (
+                f"Payment recorded: 100% complete (Paid: {paid_val:g})"
+                if paid_val is not None
+                else "Payment recorded: 100% complete"
+            )
+        else:
+            desc = (
+                f"Payment recorded: Paid {paid_val or 0:g}, Remaining {rem_val:g}"
+            )
+        db.add(
+            LeadActivity(
+                lead_id=lead_id,
+                actor_id=current_user.id,
+                activity_type="lead_payment_updated",
+                description=desc,
+                activity_metadata={
+                    "payment_status": lead.payment_status,
+                    "payment_paid_amount": paid_val,
+                    "payment_remaining_amount": rem_val,
+                },
+            )
+        )
 
     try:
         await db.commit()

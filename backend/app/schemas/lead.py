@@ -5,9 +5,9 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from app.models.crm import LeadPermission
+from app.models.crm import LeadPaymentStatus, LeadPermission
 
 
 class LeadStatus(str, enum.Enum):
@@ -54,6 +54,31 @@ def validate_phone_number(value: str) -> str:
     return cleaned
 
 
+def _round_optional_money(value: Optional[float]) -> Optional[float]:
+    if value is None:
+        return None
+    return round(float(value), 2)
+
+
+def _validate_payment_fields(
+    payment_status: Optional[LeadPaymentStatus],
+    paid_amount: Optional[float],
+    remaining_amount: Optional[float],
+) -> tuple[Optional[LeadPaymentStatus], Optional[float], Optional[float]]:
+    paid = _round_optional_money(paid_amount)
+    remaining = _round_optional_money(remaining_amount)
+    if payment_status == LeadPaymentStatus.FULL:
+        if remaining is not None and remaining > 0:
+            raise ValueError("Remaining amount must be 0 when payment is 100% complete.")
+        remaining = 0.0
+    elif payment_status == LeadPaymentStatus.PARTIAL:
+        if remaining is None or remaining <= 0:
+            raise ValueError("Remaining amount must be greater than 0 when payment has an amount left.")
+        if paid is None:
+            paid = 0.0
+    return payment_status, paid, remaining
+
+
 # ---------------------------------------------------------------------------
 # Request Schemas (Strict: extra fields forbidden)
 # ---------------------------------------------------------------------------
@@ -92,6 +117,9 @@ class LeadCreate(BaseModel):
     status: LeadStatus = LeadStatus.NEW_LEADS
     notes: Optional[str] = Field(None, max_length=5000)
     next_follow_up: Optional[datetime] = None
+    payment_status: Optional[LeadPaymentStatus] = None
+    payment_paid_amount: Optional[float] = Field(None, ge=0, le=9999999999.99)
+    payment_remaining_amount: Optional[float] = Field(None, ge=0, le=9999999999.99)
 
     @field_validator("first_name", mode="after")
     @classmethod
@@ -142,6 +170,26 @@ class LeadCreate(BaseModel):
             return v.astimezone(timezone.utc)
         return v
 
+    @model_validator(mode="after")
+    def validate_payment_details(self) -> "LeadCreate":
+        if (
+            self.payment_status is None
+            and self.payment_paid_amount is None
+            and self.payment_remaining_amount is None
+        ):
+            return self
+        p_status, paid, remaining = _validate_payment_fields(
+            self.payment_status,
+            self.payment_paid_amount,
+            self.payment_remaining_amount,
+        )
+        self.payment_status = p_status
+        if paid is not None:
+            self.payment_paid_amount = paid
+        if remaining is not None:
+            self.payment_remaining_amount = remaining
+        return self
+
 
 class LeadUpdate(BaseModel):
     """Schema for updating an existing Lead.
@@ -174,6 +222,9 @@ class LeadUpdate(BaseModel):
     status: Optional[LeadStatus] = None
     notes: Optional[str] = Field(None, max_length=5000)
     next_follow_up: Optional[datetime] = None
+    payment_status: Optional[LeadPaymentStatus] = None
+    payment_paid_amount: Optional[float] = Field(None, ge=0, le=9999999999.99)
+    payment_remaining_amount: Optional[float] = Field(None, ge=0, le=9999999999.99)
 
     @field_validator("first_name", mode="after")
     @classmethod
@@ -235,6 +286,27 @@ class LeadUpdate(BaseModel):
             return v.astimezone(timezone.utc)
         return v
 
+    @model_validator(mode="after")
+    def validate_payment_details(self) -> "LeadUpdate":
+        if (
+            self.payment_status is None
+            and self.payment_paid_amount is None
+            and self.payment_remaining_amount is None
+        ):
+            return self
+        p_status, paid, remaining = _validate_payment_fields(
+            self.payment_status,
+            self.payment_paid_amount,
+            self.payment_remaining_amount,
+        )
+        if p_status is not None:
+            self.payment_status = p_status
+        if paid is not None:
+            self.payment_paid_amount = paid
+        if remaining is not None:
+            self.payment_remaining_amount = remaining
+        return self
+
 
 # ---------------------------------------------------------------------------
 # Response Schemas (from_attributes enabled for ORM mapping)
@@ -276,6 +348,12 @@ class LeadResponse(BaseModel):
     next_follow_up: Optional[datetime] = None
     archived_at: Optional[datetime] = None
 
+    payment_status: Optional[Literal["FULL", "PARTIAL"]] = None
+    payment_paid_amount: Optional[float] = None
+    payment_remaining_amount: Optional[float] = None
+    payment_total_amount: Optional[float] = None
+    payment_updated_at: Optional[datetime] = None
+
     created_at: datetime
     updated_at: datetime
     current_user_permission: Optional[Literal["ADMIN", "OWNER", "EDIT", "VIEW"]] = None
@@ -302,6 +380,7 @@ class UniversalLeadSearchItem(BaseModel):
     id: uuid.UUID
     lead_code: Optional[str] = None
     full_name: str
+    owner_name: Optional[str] = None
     matched_field: Literal["phone", "email", "lead_id"]
     matched_value: Optional[str] = None
     is_archived: bool = False

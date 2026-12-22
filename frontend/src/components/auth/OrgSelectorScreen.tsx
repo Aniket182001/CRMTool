@@ -18,7 +18,7 @@ export function OrgSelectorScreen() {
 
   return (
     <div
-      className="min-h-screen flex items-start sm:items-center justify-center px-4 py-10 sm:py-12"
+      className="te-auth-scope min-h-screen flex items-start sm:items-center justify-center px-4 py-10 sm:py-12"
       style={{
         backgroundColor: 'var(--te-canvas)',
         backgroundImage:

@@ -221,7 +221,7 @@ export function LeadListPane({
             onAction={hasActiveFilters ? onClearFilters : undefined}
           />
         ) : (
-          <div className="p-2.5 space-y-2">
+          <div className="p-2 flex flex-col gap-1">
             {leads.map((lead) => {
               const isSelected = lead.id === selectedLeadId
 
@@ -231,7 +231,7 @@ export function LeadListPane({
                   type="button"
                   onClick={() => onSelectLead(lead.id)}
                   aria-current={isSelected ? 'true' : undefined}
-                  className={`te-btn te-lead-card group relative w-full text-left rounded-xl border bg-white p-3 transition-all cursor-pointer overflow-hidden ${
+                  className={`te-btn te-lead-card block group relative w-full text-left rounded-xl border bg-white px-3 py-2.5 transition-all cursor-pointer overflow-hidden ${
                     isSelected
                       ? 'te-lead-card-selected border-[#0A66FF] shadow-[0_2px_6px_rgba(10,102,255,0.08)] ring-1 ring-[#BFDBFE]'
                       : 'border-[#E5E7EB] hover:border-[#BFDBFE] hover:shadow-[0_1px_3px_rgba(17,24,39,0.05)]'

@@ -4373,13 +4373,13 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 
 
 @pytest.mark.asyncio
-async def test_secure_lead_code_generation_and_search(client: AsyncClient, db_session: AsyncSession):
-    """Created leads receive immutable, non-sequential LD-YYMM-XXXXXX IDs with anti-enumeration search."""
-    import re as _re
-
-    org = await create_organization(db_session, "Secure Code Org")
+async def test_sequential_lead_code_generation_and_search(client: AsyncClient, db_session: AsyncSession):
+    """Created leads receive sequential LD0001..LD9999, expanding to 5+ digits past 9999."""
+    org = await create_organization(db_session, "Sequential Code Org")
+    other_org = await create_organization(db_session, "Second Org")
     admin = await create_user(db_session, "Admin User")
     await add_membership(db_session, org, admin, role="ADMIN")
+    await add_membership(db_session, other_org, admin, role="ADMIN")
 
     r1 = await client.post(
         f"/api/v1/organizations/{org.id}/leads",
@@ -4388,7 +4388,7 @@ async def test_secure_lead_code_generation_and_search(client: AsyncClient, db_se
     )
     assert r1.status_code == 201
     code1 = r1.json()["lead_code"]
-    assert _re.fullmatch(r"LD-\d{4}-[2-9A-HJ-NP-Z]{6}", code1)
+    assert code1 == "LD0001"
 
     r2 = await client.post(
         f"/api/v1/organizations/{org.id}/leads",
@@ -4397,12 +4397,49 @@ async def test_secure_lead_code_generation_and_search(client: AsyncClient, db_se
     )
     assert r2.status_code == 201
     code2 = r2.json()["lead_code"]
-    assert _re.fullmatch(r"LD-\d{4}-[2-9A-HJ-NP-Z]{6}", code2)
-    assert code1 != code2
+    assert code2 == "LD0002"
 
-    # Bulk-prefix enumeration guard: searching 'LD-' or YYMM cohort alone must NOT return all leads
-    yymm_part = code1.split("-")[1]
-    for trivial_term in ("LD-", yymm_part, f"LD-{yymm_part}"):
+    # Per-organization sequence starts independently at LD0001
+    r_other = await client.post(
+        f"/api/v1/organizations/{other_org.id}/leads",
+        json={"first_name": "Gamma", "phone_1": "+919800001003"},
+        headers=auth_header(admin),
+    )
+    assert r_other.status_code == 201
+    assert r_other.json()["lead_code"] == "LD0001"
+
+    # Passing 9999 expands cleanly to 5 digits (LD10000) and stays numerically ordered afterward
+    lead_9999 = Lead(
+        lead_code="LD9999",
+        organization_id=org.id,
+        owner_id=admin.id,
+        created_by_id=admin.id,
+        updated_by_id=admin.id,
+        first_name="Boundary9999",
+        phone_1="+919800009999",
+        status="New Leads",
+    )
+    db_session.add(lead_9999)
+    await db_session.commit()
+
+    r_10000 = await client.post(
+        f"/api/v1/organizations/{org.id}/leads",
+        json={"first_name": "Rollover10000", "phone_1": "+919800010000"},
+        headers=auth_header(admin),
+    )
+    assert r_10000.status_code == 201
+    assert r_10000.json()["lead_code"] == "LD10000"
+
+    r_10001 = await client.post(
+        f"/api/v1/organizations/{org.id}/leads",
+        json={"first_name": "Rollover10001", "phone_1": "+919800010001"},
+        headers=auth_header(admin),
+    )
+    assert r_10001.status_code == 201
+    assert r_10001.json()["lead_code"] == "LD10001"
+
+    # Exact prefix 'LD' or 'LD-' must NOT dump all leads
+    for trivial_term in ("LD", "LD-"):
         s_trivial = await client.get(
             f"/api/v1/organizations/{org.id}/leads",
             params={"search": trivial_term},
@@ -4411,7 +4448,7 @@ async def test_secure_lead_code_generation_and_search(client: AsyncClient, db_se
         assert s_trivial.status_code == 200
         assert s_trivial.json()["items"] == []
 
-    # Search by full code (case-insensitive) and by >= 3 chars of random suffix
+    # Search by full code (case-insensitive)
     s_full = await client.get(
         f"/api/v1/organizations/{org.id}/leads",
         params={"search": code2.lower()},
@@ -4420,14 +4457,14 @@ async def test_secure_lead_code_generation_and_search(client: AsyncClient, db_se
     assert s_full.status_code == 200
     assert [i["first_name"] for i in s_full.json()["items"]] == ["Beta"]
 
-    suffix_part = code1.split("-")[2][:4]
-    s_suffix = await client.get(
+    # Search 5-digit code LD10000
+    s_5digit = await client.get(
         f"/api/v1/organizations/{org.id}/leads",
-        params={"search": suffix_part},
+        params={"search": "ld10000"},
         headers=auth_header(admin),
     )
-    assert s_suffix.status_code == 200
-    assert "Alpha" in [i["first_name"] for i in s_suffix.json()["items"]]
+    assert s_5digit.status_code == 200
+    assert [i["first_name"] for i in s_5digit.json()["items"]] == ["Rollover10000"]
 
     # Search by exact UUID primary key
     s_uuid = await client.get(
@@ -4476,6 +4513,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
     assert len(phone_body["items"]) == 1
     p_item = phone_body["items"][0]
     assert p_item["full_name"] == "Karan Mehta"
+    assert p_item["owner_name"] == "Lead Owner"
     assert p_item["lead_code"] == lead_code
     assert p_item["matched_field"] == "phone"
     assert p_item["matched_value"] == "+91 98765-43210"
@@ -4494,6 +4532,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
     assert len(email_body["items"]) == 1
     e_item = email_body["items"][0]
     assert e_item["full_name"] == "Karan Mehta"
+    assert e_item["owner_name"] == "Lead Owner"
     assert e_item["lead_code"] == lead_code
     assert e_item["matched_field"] == "email"
     assert e_item["matched_value"] == "karan.mehta@example.com"
@@ -4512,14 +4551,15 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
     assert len(id_body["items"]) == 1
     i_item = id_body["items"][0]
     assert i_item["full_name"] == "Karan Mehta"
+    assert i_item["owner_name"] == "Lead Owner"
     assert i_item["lead_code"] == lead_code
     assert i_item["matched_field"] == "lead_id"
     assert i_item["matched_value"] is None
     assert "98765" not in res_id.text
     assert "karan.mehta@example.com" not in res_id.text
 
-    # 4. Name search, too-short phone, bare '@', and bare 'LD-' are rejected as too_broad
-    for broad_q in ("Karan", "987", "@", "LD-"):
+    # 4. Name search, too-short phone, bare '@', and incomplete/dashed LD queries are rejected as too_broad
+    for broad_q in ("Karan", "987", "@", "LD", "LD-", "LD000"):
         res_broad = await client.get(
             f"/api/v1/organizations/{org.id}/leads/universal-search",
             params={"q": broad_q},
@@ -4654,6 +4694,163 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
     assert blocked_del.status_code == 400
 
 
+@pytest.mark.asyncio
+async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, db_session: AsyncSession):
+    """Only org admins can enroll leads or manage payment tracking; payment fields validate and mask cleanly."""
+    org = await create_organization(db_session, "Admissions Payment Org")
+    admin = await create_user(db_session, "Admin User")
+    member_owner = await create_user(db_session, "Member Owner")
+    await add_membership(db_session, org, admin, role="ADMIN")
+    await add_membership(db_session, org, member_owner, role="MEMBER")
 
+    # 1. Non-admin cannot create a lead with status='Enrolled' or payment fields
+    res_create_enroll_forbidden = await client.post(
+        f"/api/v1/organizations/{org.id}/leads",
+        json={
+            "first_name": "BlockedCreate",
+            "phone_1": "+919811110001",
+            "status": "Enrolled",
+            "payment_status": "FULL",
+        },
+        headers=auth_header(member_owner),
+    )
+    assert res_create_enroll_forbidden.status_code == 403
 
+    res_create_pay_forbidden = await client.post(
+        f"/api/v1/organizations/{org.id}/leads",
+        json={
+            "first_name": "BlockedPaymentCreate",
+            "phone_1": "+919811110002",
+            "payment_status": "FULL",
+            "payment_paid_amount": 10000,
+        },
+        headers=auth_header(member_owner),
+    )
+    assert res_create_pay_forbidden.status_code == 403
+
+    # Member creates a normal lead
+    res_lead = await client.post(
+        f"/api/v1/organizations/{org.id}/leads",
+        json={"first_name": "Riya", "phone_1": "+919811110003", "status": "Interested"},
+        headers=auth_header(member_owner),
+    )
+    assert res_lead.status_code == 201
+    lead_id = res_lead.json()["id"]
+
+    # 2. Non-admin owner cannot update status to Enrolled or update payment fields
+    res_patch_enroll_forbidden = await client.patch(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        json={"status": "Enrolled"},
+        headers=auth_header(member_owner),
+    )
+    assert res_patch_enroll_forbidden.status_code == 403
+    assert "Only organization admins" in res_patch_enroll_forbidden.json()["detail"]
+
+    res_patch_pay_forbidden = await client.patch(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        json={"payment_status": "FULL", "payment_paid_amount": 50000},
+        headers=auth_header(member_owner),
+    )
+    assert res_patch_pay_forbidden.status_code == 403
+
+    # 3. Admin enrolling without payment_status gets 422
+    res_missing_payment = await client.patch(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        json={"status": "Enrolled"},
+        headers=auth_header(admin),
+    )
+    assert res_missing_payment.status_code == 422
+
+    # 4. Admin enrolling with PARTIAL remaining <= 0 gets 422
+    res_bad_partial = await client.patch(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        json={
+            "status": "Enrolled",
+            "payment_status": "PARTIAL",
+            "payment_paid_amount": 15000,
+            "payment_remaining_amount": 0,
+        },
+        headers=auth_header(admin),
+    )
+    assert res_bad_partial.status_code == 422
+
+    # 5. Admin enrolls lead with PARTIAL payment (Paid 15,000, Remaining 35,000)
+    res_enroll_partial = await client.patch(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        json={
+            "status": "Enrolled",
+            "payment_status": "PARTIAL",
+            "payment_paid_amount": 15000,
+            "payment_remaining_amount": 35000,
+        },
+        headers=auth_header(admin),
+    )
+    assert res_enroll_partial.status_code == 200
+    body_partial = res_enroll_partial.json()
+    assert body_partial["status"] == "Enrolled"
+    assert body_partial["payment_status"] == "PARTIAL"
+    assert body_partial["payment_paid_amount"] == 15000.0
+    assert body_partial["payment_remaining_amount"] == 35000.0
+    assert body_partial["payment_total_amount"] == 50000.0
+    assert body_partial["payment_updated_at"] is not None
+
+    # 6. Non-admin owner reading the lead still sees Enrolled status, but payment amounts are masked (None)
+    res_owner_read = await client.get(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        headers=auth_header(member_owner),
+    )
+    assert res_owner_read.status_code == 200
+    owner_body = res_owner_read.json()
+    assert owner_body["status"] == "Enrolled"
+    assert owner_body["payment_status"] is None
+    assert owner_body["payment_paid_amount"] is None
+    assert owner_body["payment_remaining_amount"] is None
+    assert owner_body["payment_total_amount"] is None
+
+    # 7. Admin updates payment later to 100% complete (FULL)
+    res_pay_full = await client.patch(
+        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        json={
+            "payment_status": "FULL",
+            "payment_paid_amount": 50000,
+            "payment_remaining_amount": 0,
+        },
+        headers=auth_header(admin),
+    )
+    assert res_pay_full.status_code == 200
+    full_body = res_pay_full.json()
+    assert full_body["payment_status"] == "FULL"
+    assert full_body["payment_paid_amount"] == 50000.0
+    assert full_body["payment_remaining_amount"] == 0.0
+    assert full_body["payment_total_amount"] == 50000.0
+
+    # 8. Admin can create a lead directly as Enrolled with FULL payment (optional paid amount)
+    res_admin_direct = await client.post(
+        f"/api/v1/organizations/{org.id}/leads",
+        json={
+            "first_name": "DirectEnroll",
+            "phone_1": "+919811110004",
+            "status": "Enrolled",
+            "payment_status": "FULL",
+        },
+        headers=auth_header(admin),
+    )
+    assert res_admin_direct.status_code == 201
+    direct_body = res_admin_direct.json()
+    assert direct_body["status"] == "Enrolled"
+    assert direct_body["payment_status"] == "FULL"
+    assert direct_body["payment_remaining_amount"] == 0.0
+    assert direct_body["payment_paid_amount"] is None
+    assert direct_body["payment_total_amount"] is None
+
+    # Verify payment activity logged on timeline
+    acts = (
+        await db_session.execute(
+            select(LeadActivity).where(
+                LeadActivity.lead_id == uuid.UUID(lead_id),
+                LeadActivity.activity_type == "lead_payment_updated",
+            )
+        )
+    ).scalars().all()
+    assert len(acts) == 2
 
