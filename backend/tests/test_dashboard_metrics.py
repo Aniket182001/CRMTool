@@ -203,13 +203,13 @@ async def test_admin_receives_org_wide_totals_and_canonical_status_breakdown(
     await create_db_lead(db_session, org, member, first_name="L4", status=LeadStatus.ENROLLED.value)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(admin),
     )
     assert res.status_code == 200
     data = res.json()
 
-    assert data["organization_id"] == str(org.id)
+    assert "organization_id" not in data
     assert data["lead_totals"]["total_active"] == 4
     assert data["user_owned_leads"] == 2
 
@@ -257,7 +257,7 @@ async def test_member_visibility_owned_and_shared_grants_and_hidden_leads(
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(member_viewer),
     )
     assert res.status_code == 200
@@ -309,7 +309,7 @@ async def test_archived_leads_excluded_from_all_metrics(
     )
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(admin),
     )
     assert res.status_code == 200
@@ -347,7 +347,7 @@ async def test_followup_metrics_upcoming_overdue_and_unscheduled(
     await create_db_lead(db_session, org, owner, first_name="None1", next_follow_up=None)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(owner),
     )
     assert res.status_code == 200
@@ -382,7 +382,7 @@ async def test_creation_windows_7_days_and_30_days_rolling(
     await create_db_lead(db_session, org, owner, first_name="Old", created_at=now - timedelta(days=45))
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(owner),
     )
     assert res.status_code == 200
@@ -418,7 +418,7 @@ async def test_admin_owner_breakdown_includes_zero_count_members(
     await create_db_lead(db_session, org, admin, first_name="AdminLead")
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(admin),
     )
     assert res.status_code == 200
@@ -451,7 +451,7 @@ async def test_empty_organization_returns_valid_zero_metrics(
     await add_membership(db_session, org, admin, role=OrgRole.ADMIN.value)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(admin),
     )
     assert res.status_code == 200
@@ -476,40 +476,36 @@ async def test_empty_organization_returns_valid_zero_metrics(
 
 
 @pytest.mark.asyncio
-async def test_authorization_cross_org_and_inactive_and_suspended_rejected(
+async def test_authorization_unassigned_and_inactive_and_suspended_rejected(
     client: AsyncClient, db_session: AsyncSession
 ):
-    """Cross-org returns 404; suspended membership returns 404; inactive user returns 401."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+    """Unassigned and suspended users return 403; inactive user returns 401."""
+    system = await create_organization(db_session, "System")
 
-    user1 = await create_user(db_session, "User 1")
-    user2 = await create_user(db_session, "User 2")
+    unassigned = await create_user(db_session, "Unassigned User")
     suspended = await create_user(db_session, "Suspended User")
     inactive = await create_user(db_session, "Inactive User", is_active=False)
 
-    await add_membership(db_session, org1, user1)
-    await add_membership(db_session, org2, user2)
-    await add_membership(db_session, org1, suspended, status=MembershipStatus.SUSPENDED.value)
-    await add_membership(db_session, org1, inactive)
+    await add_membership(db_session, system, suspended, status=MembershipStatus.SUSPENDED.value)
+    await add_membership(db_session, system, inactive)
 
-    # 1. Cross-org user attempting to access Org 1 metrics -> 404
-    res_cross = await client.get(
-        f"/api/v1/organizations/{org1.id}/dashboard/metrics",
-        headers=auth_header(user2),
+    # 1. Unassigned user attempting to access metrics -> 403
+    res_unassigned = await client.get(
+        "/api/v1/dashboard/metrics",
+        headers=auth_header(unassigned),
     )
-    assert res_cross.status_code == 404
+    assert res_unassigned.status_code == 403
 
-    # 2. Suspended member attempting to access Org 1 metrics -> 404
+    # 2. Suspended user attempting to access metrics -> 403
     res_susp = await client.get(
-        f"/api/v1/organizations/{org1.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(suspended),
     )
-    assert res_susp.status_code == 404
+    assert res_susp.status_code == 403
 
-    # 3. Inactive user attempting to access Org 1 metrics -> 401
+    # 3. Inactive user attempting to access metrics -> 401
     res_inact = await client.get(
-        f"/api/v1/organizations/{org1.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(inactive),
     )
     assert res_inact.status_code == 401
@@ -536,7 +532,7 @@ async def test_dashboard_metrics_consistency_with_lead_listing_endpoints(
 
     # 1. Fetch dashboard metrics
     res_metrics = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(owner),
     )
     assert res_metrics.status_code == 200
@@ -544,7 +540,7 @@ async def test_dashboard_metrics_consistency_with_lead_listing_endpoints(
 
     # 2. Fetch active leads via list endpoint
     res_list = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(owner),
     )
     assert res_list.status_code == 200
@@ -552,7 +548,7 @@ async def test_dashboard_metrics_consistency_with_lead_listing_endpoints(
 
     # 3. Fetch upcoming leads via list endpoint
     res_upcoming = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(owner),
     )
@@ -561,7 +557,7 @@ async def test_dashboard_metrics_consistency_with_lead_listing_endpoints(
 
     # 4. Fetch overdue leads via list endpoint
     res_overdue = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "overdue"},
         headers=auth_header(owner),
     )
@@ -584,13 +580,13 @@ async def test_trailing_slash_flexibility_on_dashboard_metrics(
     await add_membership(db_session, org, owner)
 
     res_no_slash = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics",
+        "/api/v1/dashboard/metrics",
         headers=auth_header(owner),
     )
     assert res_no_slash.status_code == 200
 
     res_slash = await client.get(
-        f"/api/v1/organizations/{org.id}/dashboard/metrics/",
+        "/api/v1/dashboard/metrics/",
         headers=auth_header(owner),
     )
     assert res_slash.status_code == 200

@@ -1,7 +1,7 @@
 import { type FormEvent, useId, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { transferLeadOwner } from '../../api/leads'
-import type { OrganizationMemberItem } from '../../types/auth'
+import type { SystemMemberItem } from '../../types/auth'
 import type { Lead } from '../../types/lead'
 import { getErrorMessage } from '../../utils/errors'
 import { CloseIcon } from '../common/Icons'
@@ -9,10 +9,9 @@ import { ModalDialog } from '../common/ModalDialog'
 
 interface TransferOwnerModalProps {
   open: boolean
-  organizationId: string
   lead: Lead | null
   currentOwnerName: string
-  members: OrganizationMemberItem[]
+  members: SystemMemberItem[]
   membersError?: string | null
   onRetryMembers?: () => void
   onLeadNotFound?: (leadId: string) => void
@@ -22,7 +21,6 @@ interface TransferOwnerModalProps {
 
 function TransferOwnerBody({
   titleId,
-  organizationId,
   lead,
   currentOwnerName,
   members,
@@ -45,7 +43,7 @@ function TransferOwnerBody({
     setError(null)
     setIsSubmitting(true)
     try {
-      const updated = await transferLeadOwner(organizationId, lead.id, {
+      const updated = await transferLeadOwner(lead.id, {
         new_owner_id: newOwnerId,
       })
       onTransferred(updated)
@@ -100,7 +98,7 @@ function TransferOwnerBody({
             color: '#92400E',
           }}
         >
-          The former owner loses access to this lead unless they are an Organization Admin or hold
+          The former owner loses access to this lead unless they are an admin of the system or hold
           an explicit share.
         </div>
 
@@ -206,7 +204,6 @@ export function TransferOwnerModal(props: TransferOwnerModalProps) {
       {props.lead ? (
         <TransferOwnerBody
           titleId={titleId}
-          organizationId={props.organizationId}
           lead={props.lead}
           currentOwnerName={props.currentOwnerName}
           members={props.members}

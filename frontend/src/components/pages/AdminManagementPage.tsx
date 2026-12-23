@@ -1,15 +1,15 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import {
-  createOrganizationUser,
-  deleteOrganizationUser,
-  listOrganizationUsersAdmin,
-  updateOrganizationUser,
+  createSystemUser,
+  deleteSystemUser,
+  listSystemUsersAdmin,
+  updateSystemUser,
 } from '../../api/auth'
 import type {
   MembershipStatus,
-  OrganizationAdminUserItem,
-  OrgRole,
-  UpdateOrgUserPayload,
+  SystemAdminUserItem,
+  SystemRole,
+  UpdateSystemUserPayload,
 } from '../../types/auth'
 import { formatDisplayDateTime } from '../../utils/datetime'
 import { getErrorMessage } from '../../utils/errors'
@@ -26,8 +26,6 @@ import {
 } from '../common/Icons'
 
 interface AdminManagementPageProps {
-  organizationId: string
-  organizationName: string
   currentUserId: string
   onBackToWorkspace: () => void
   onUsersChanged: () => void
@@ -44,17 +42,15 @@ function getInitials(name: string): string {
 }
 
 export function AdminManagementPage({
-  organizationId,
-  organizationName,
   currentUserId,
   onBackToWorkspace,
   onUsersChanged,
 }: AdminManagementPageProps) {
   const [reloadNonce, setReloadNonce] = useState(0)
-  const queryKey = `${organizationId}:${reloadNonce}`
+  const queryKey = `${currentUserId}:${reloadNonce}`
   const [usersState, setUsersState] = useState<{
     key: string
-    items: OrganizationAdminUserItem[]
+    items: SystemAdminUserItem[]
     error: string | null
   }>({
     key: '',
@@ -73,7 +69,7 @@ export function AdminManagementPage({
   const [emailDraft, setEmailDraft] = useState('')
   const [passwordDraft, setPasswordDraft] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [roleDraft, setRoleDraft] = useState<OrgRole>('MEMBER')
+  const [roleDraft, setRoleDraft] = useState<SystemRole>('MEMBER')
   const [statusDraft, setStatusDraft] = useState<MembershipStatus>('ACTIVE')
   const [isSaving, setIsSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -93,7 +89,7 @@ export function AdminManagementPage({
   useEffect(() => {
     const controller = new AbortController()
 
-    listOrganizationUsersAdmin(organizationId, controller.signal)
+    listSystemUsersAdmin(controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return
         setUsersState({ key: queryKey, items, error: null })
@@ -103,14 +99,14 @@ export function AdminManagementPage({
         setUsersState((prev) => ({
           key: queryKey,
           items: prev.items,
-          error: getErrorMessage(err, 'Unable to load organization users.'),
+          error: getErrorMessage(err, 'Unable to load system users.'),
         }))
       })
 
     return () => controller.abort()
-  }, [organizationId, queryKey])
+  }, [queryKey])
 
-  function setUsers(updater: (prev: OrganizationAdminUserItem[]) => OrganizationAdminUserItem[]) {
+  function setUsers(updater: (prev: SystemAdminUserItem[]) => SystemAdminUserItem[]) {
     setUsersState((prev) => ({
       ...prev,
       items: updater(prev.items),
@@ -166,7 +162,7 @@ export function AdminManagementPage({
     return activeOthers
   }, [users, effectiveSelectedUser, currentUserId])
 
-  function handleSelectUser(userItem: OrganizationAdminUserItem) {
+  function handleSelectUser(userItem: SystemAdminUserItem) {
     setSelectedUserId(userItem.user_id)
     setPanelMode('detail')
     setMobileShowRightPane(true)
@@ -190,7 +186,7 @@ export function AdminManagementPage({
     setStatusDraft('ACTIVE')
   }
 
-  function openEditView(target: OrganizationAdminUserItem) {
+  function openEditView(target: SystemAdminUserItem) {
     setSelectedUserId(target.user_id)
     setPanelMode('edit')
     setMobileShowRightPane(true)
@@ -206,7 +202,7 @@ export function AdminManagementPage({
     setStatusDraft(target.membership_status)
   }
 
-  function openDeletePrompt(target: OrganizationAdminUserItem) {
+  function openDeletePrompt(target: SystemAdminUserItem) {
     setIsConfirmingDelete(true)
     setActionError(null)
     setActionNotice(null)
@@ -251,7 +247,7 @@ export function AdminManagementPage({
 
     setIsSaving(true)
     try {
-      const created = await createOrganizationUser(organizationId, {
+      const created = await createSystemUser({
         name: trimmedName,
         email: trimmedEmail,
         password: passwordDraft,
@@ -281,26 +277,24 @@ export function AdminManagementPage({
     const target = effectiveSelectedUser
     const trimmedName = nameDraft.trim()
     const trimmedEmail = emailDraft.trim().toLowerCase()
-    const payload: UpdateOrgUserPayload = {}
+    const payload: UpdateSystemUserPayload = {}
 
-    if (!target.has_other_organizations) {
-      if (!trimmedName) {
-        setFormError('Full name is required.')
+    if (!trimmedName) {
+      setFormError('Full name is required.')
+      return
+    }
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setFormError('Please enter a valid email address.')
+      return
+    }
+    if (trimmedName !== target.name) payload.name = trimmedName
+    if (trimmedEmail !== target.email.toLowerCase()) payload.email = trimmedEmail
+    if (passwordDraft.length > 0) {
+      if (passwordDraft.length < 8 || passwordDraft.length > 128) {
+        setFormError('New password must be between 8 and 128 characters.')
         return
       }
-      if (!trimmedEmail || !trimmedEmail.includes('@')) {
-        setFormError('Please enter a valid email address.')
-        return
-      }
-      if (trimmedName !== target.name) payload.name = trimmedName
-      if (trimmedEmail !== target.email.toLowerCase()) payload.email = trimmedEmail
-      if (passwordDraft.length > 0) {
-        if (passwordDraft.length < 8 || passwordDraft.length > 128) {
-          setFormError('New password must be between 8 and 128 characters.')
-          return
-        }
-        payload.password = passwordDraft
-      }
+      payload.password = passwordDraft
     }
 
     if (roleDraft !== target.role) payload.role = roleDraft
@@ -313,7 +307,7 @@ export function AdminManagementPage({
 
     setIsSaving(true)
     try {
-      const updated = await updateOrganizationUser(organizationId, target.user_id, payload)
+      const updated = await updateSystemUser(target.user_id, payload)
       setUsers((prev) =>
         prev
           .map((item) => (item.user_id === updated.user_id ? updated : item))
@@ -350,8 +344,7 @@ export function AdminManagementPage({
 
     setIsDeleting(true)
     try {
-      const res = await deleteOrganizationUser(
-        organizationId,
+      const res = await deleteSystemUser(
         target.user_id,
         needsTransfer ? transferToUserId : undefined,
       )
@@ -364,11 +357,7 @@ export function AdminManagementPage({
         res.reassigned_leads_count > 0
           ? ` Reassigned ${res.reassigned_leads_count} lead(s).`
           : ''
-      setActionNotice(
-        res.action === 'deleted_user'
-          ? `Deleted ${target.name} (${target.email}).${transferMsg}`
-          : `Removed ${target.name} from ${organizationName}.${transferMsg}`,
-      )
+      setActionNotice(`Deleted ${target.name} (${target.email}).${transferMsg}`)
       onUsersChanged()
     } catch (err) {
       setActionError(getErrorMessage(err, 'Unable to delete user.'))
@@ -395,7 +384,7 @@ export function AdminManagementPage({
               className="te-btn inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer shrink-0"
             >
               <ChevronLeftIcon className="h-4 w-4 text-[#4B5563]" />
-              Back to CRM
+              Back to ERP
             </button>
 
             <span className="h-5 w-px bg-[#E5E7EB] hidden sm:inline-block" aria-hidden="true" />
@@ -417,7 +406,7 @@ export function AdminManagementPage({
                   Admin Management
                 </h1>
                 <p className="text-[12px] text-[#6B7280] truncate">
-                  Team accounts, roles, and password controls for {organizationName}
+                  System user accounts, roles, and password controls
                 </p>
               </div>
             </div>
@@ -478,7 +467,7 @@ export function AdminManagementPage({
         <div className="flex-1 min-h-0 flex">
           {/* Left Directory Pane */}
           <aside
-            aria-label="Organization User Directory"
+            aria-label="System User Directory"
             className={`${
               mobileShowRightPane ? 'hidden md:flex' : 'flex'
             } w-full md:w-[320px] lg:w-[356px] shrink-0 border-r border-[#E5E7EB] flex-col min-h-0 te-pane-scroll bg-[#F6F7F8]`}
@@ -498,7 +487,7 @@ export function AdminManagementPage({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search name or email..."
-                    aria-label="Search organization users"
+                    aria-label="Search system users"
                     className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white pl-8 pr-2.5 py-1.5 text-[12.5px] text-[#111827]"
                   />
                 </div>
@@ -553,7 +542,7 @@ export function AdminManagementPage({
                 <div className="p-6 text-center text-[13px] text-[#6B7280]">
                   {searchQuery.trim() || roleFilter !== 'ALL'
                     ? 'No users match the active search or role filter.'
-                    : 'No users found in this organization.'}
+                    : 'No users found in this system.'}
                 </div>
               ) : (
                 filteredUsers.map((item) => {
@@ -761,7 +750,7 @@ export function AdminManagementPage({
                         id="te-create-user-heading"
                         className="text-[19px] font-semibold text-[#111827]"
                       >
-                        Add New User to {organizationName}
+                        Add New User
                       </h2>
                       <p className="text-[13px] text-[#6B7280]">
                         Create login credentials and choose whether this account has standard member or admin access.
@@ -891,7 +880,7 @@ export function AdminManagementPage({
 
                     <fieldset className="te-card-surface rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 space-y-3">
                       <legend className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#4B5563]">
-                        2. Organization Role
+                        2. System Role
                       </legend>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <label
@@ -938,10 +927,10 @@ export function AdminManagementPage({
                           />
                           <div>
                             <div className="text-[13px] font-semibold text-[#111827]">
-                              Organization Admin (ADMIN)
+                              Admin of the System (ADMIN)
                             </div>
                             <p className="text-[12px] text-[#6B7280] mt-0.5">
-                              Full access to all org leads, ownership transfers, and Admin Management.
+                              Full access to all system leads, ownership transfers, and Admin Management.
                             </p>
                           </div>
                         </label>
@@ -1039,12 +1028,6 @@ export function AdminManagementPage({
                     </button>
                   </div>
 
-                  {effectiveSelectedUser.has_other_organizations && (
-                    <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-[12.5px] text-[#92400E]">
-                      This account belongs to multiple organizations. Name, email, and password cannot be changed from a single organization; role and organization status can still be updated below.
-                    </div>
-                  )}
-
                   <form
                     onSubmit={(e) => void handleEditSubmit(e)}
                     aria-labelledby="te-edit-user-heading"
@@ -1069,7 +1052,7 @@ export function AdminManagementPage({
                             type="text"
                             autoComplete="name"
                             required
-                            disabled={isSaving || effectiveSelectedUser.has_other_organizations}
+                            disabled={isSaving}
                             value={nameDraft}
                             onChange={(e) => {
                               setNameDraft(e.target.value)
@@ -1095,7 +1078,7 @@ export function AdminManagementPage({
                             autoCapitalize="none"
                             spellCheck={false}
                             required
-                            disabled={isSaving || effectiveSelectedUser.has_other_organizations}
+                            disabled={isSaving}
                             value={emailDraft}
                             onChange={(e) => {
                               setEmailDraft(e.target.value)
@@ -1109,7 +1092,7 @@ export function AdminManagementPage({
 
                     <div className="te-card-surface rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 space-y-4">
                       <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#4B5563] border-b border-[#EEF1F4] pb-2">
-                        2. Organization Role &amp; Access Status
+                        2. System Role &amp; Access Status
                       </h3>
 
                       {isSelectedSelf && (
@@ -1131,11 +1114,11 @@ export function AdminManagementPage({
                             name="role"
                             disabled={isSaving || isSelectedSelf}
                             value={roleDraft}
-                            onChange={(e) => setRoleDraft(e.target.value as OrgRole)}
+                            onChange={(e) => setRoleDraft(e.target.value as SystemRole)}
                             className="te-input w-full h-[40px] rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-3 text-[13.5px] text-[#111827] disabled:opacity-60"
                           >
                             <option value="MEMBER">Normal User (MEMBER)</option>
-                            <option value="ADMIN">Organization Admin (ADMIN)</option>
+                            <option value="ADMIN">Admin of the System (ADMIN)</option>
                           </select>
                         </div>
 
@@ -1181,7 +1164,7 @@ export function AdminManagementPage({
                             autoComplete="new-password"
                             minLength={8}
                             maxLength={128}
-                            disabled={isSaving || effectiveSelectedUser.has_other_organizations}
+                            disabled={isSaving}
                             value={passwordDraft}
                             onChange={(e) => {
                               setPasswordDraft(e.target.value)
@@ -1194,7 +1177,7 @@ export function AdminManagementPage({
                             type="button"
                             aria-pressed={showPassword}
                             aria-label={showPassword ? 'Hide password' : 'Show password'}
-                            disabled={isSaving || effectiveSelectedUser.has_other_organizations}
+                            disabled={isSaving}
                             onClick={() => setShowPassword((prev) => !prev)}
                             className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-[#6B7280] hover:text-[#111827] cursor-pointer disabled:opacity-50"
                           >
@@ -1385,14 +1368,10 @@ export function AdminManagementPage({
                           id="te-delete-user-heading"
                           className="text-[14.5px] font-semibold text-[#991B1B]"
                         >
-                          {effectiveSelectedUser.has_other_organizations
-                            ? `Remove ${effectiveSelectedUser.name} from ${organizationName}?`
-                            : `Permanently delete ${effectiveSelectedUser.name} (${effectiveSelectedUser.email})?`}
+                          {`Permanently delete ${effectiveSelectedUser.name} (${effectiveSelectedUser.email})?`}
                         </h3>
                         <p className="text-[12.5px] text-[#7F1D1D]">
-                          {effectiveSelectedUser.has_other_organizations
-                            ? 'This user belongs to other organizations, so only their membership in this organization will be removed.'
-                            : 'This permanently deletes the account and revokes all access to this organization.'}
+                          This permanently deletes the account and revokes all access to this system.
                         </p>
                       </div>
 
@@ -1406,7 +1385,7 @@ export function AdminManagementPage({
                           </label>
                           {replacementCandidates.length === 0 ? (
                             <p className="text-[12.5px] text-[#991B1B]">
-                              No active replacement member is available in this organization. Add or activate another user before deleting.
+                              No active replacement member is available in this system. Add or activate another user before deleting.
                             </p>
                           ) : (
                             <select
@@ -1458,21 +1437,15 @@ export function AdminManagementPage({
                       </h3>
                       <dl className="divide-y divide-[#EEF1F4] text-[13px]">
                         <div className="py-2 flex items-center justify-between gap-2">
-                          <dt className="text-[#6B7280]">Organization</dt>
-                          <dd className="font-medium text-[#111827]">{organizationName}</dd>
+                          <dt className="text-[#6B7280]">Role</dt>
+                          <dd className="font-medium text-[#111827]">
+                            {effectiveSelectedUser.role === 'ADMIN' ? 'Admin of the system' : 'System user'}
+                          </dd>
                         </div>
                         <div className="py-2 flex items-center justify-between gap-2">
                           <dt className="text-[#6B7280]">Owned Leads</dt>
                           <dd className="font-semibold tabular-nums text-[#111827]">
                             {effectiveSelectedUser.owned_leads_count}
-                          </dd>
-                        </div>
-                        <div className="py-2 flex items-center justify-between gap-2">
-                          <dt className="text-[#6B7280]">Account Scope</dt>
-                          <dd className="font-medium text-[#111827]">
-                            {effectiveSelectedUser.has_other_organizations
-                              ? 'Multi-organization'
-                              : 'This organization only'}
                           </dd>
                         </div>
                         <div className="py-2 flex items-center justify-between gap-2">
@@ -1491,7 +1464,7 @@ export function AdminManagementPage({
                       <ul className="space-y-2 text-[12.5px] text-[#4B5563] leading-relaxed">
                         {effectiveSelectedUser.role === 'ADMIN' ? (
                           <>
-                            <li>• Full read &amp; edit access to all leads in {organizationName}</li>
+                            <li>• Full read &amp; edit access to all leads in this system</li>
                             <li>• Can reassign lead ownership, share permissions, and archive/restore leads</li>
                             <li>• Can access Admin Management to add, edit, and remove users</li>
                           </>

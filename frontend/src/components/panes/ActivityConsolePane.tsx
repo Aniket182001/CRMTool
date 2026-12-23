@@ -43,7 +43,6 @@ import { AddServiceModal } from '../modals/AddServiceModal'
 import { type PaymentConfirmPayload, PaymentTrackingModal } from '../modals/PaymentTrackingModal'
 
 interface ActivityConsolePaneProps {
-  organizationId: string
   lead: Lead
   ownerName: string
   serviceTypeSuggestions?: string[]
@@ -68,12 +67,10 @@ const CONSOLE_TAB_OPTIONS: ReadonlyArray<{
 ]
 
 function LeadActionComposer({
-  organizationId,
   lead,
   onSuccess,
   onLeadNotFound,
 }: {
-  organizationId: string
   lead: Lead
   onSuccess: (result: { updatedLead?: Lead; createdComment?: LeadTimelineItem }) => void
   onLeadNotFound?: (leadId: string) => void
@@ -97,7 +94,7 @@ function LeadActionComposer({
     setFollowUpDraft(utcIsoToLocalInput(lead.next_follow_up))
   }
 
-  const isOrgAdmin = lead.current_user_permission === 'ADMIN'
+  const isSystemAdmin = lead.current_user_permission === 'ADMIN'
   const canEdit = lead.current_user_permission !== 'VIEW'
   const isArchived = lead.archived_at !== null
   const leadDisplayName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
@@ -157,10 +154,10 @@ function LeadActionComposer({
 
     try {
       if (hasLeadChanges) {
-        updatedLead = await updateLead(organizationId, lead.id, payload)
+        updatedLead = await updateLead(lead.id, payload)
       }
       if (hasComment) {
-        createdComment = await createLeadComment(organizationId, lead.id, {
+        createdComment = await createLeadComment(lead.id, {
           content: trimmedComment,
         })
         setContent('')
@@ -205,8 +202,8 @@ function LeadActionComposer({
     if (!built) return
 
     if (built.payload.status === 'Enrolled' && lead.status !== 'Enrolled') {
-      if (!isOrgAdmin) {
-        setError('Only organization admins are permitted to enroll leads.')
+      if (!isSystemAdmin) {
+        setError('Only admins of the system are permitted to enroll leads.')
         return
       }
       setIsEnrollPaymentOpen(true)
@@ -294,7 +291,7 @@ function LeadActionComposer({
             className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
           >
             {LEAD_STATUSES.map((status) => {
-              const restricted = status === 'Enrolled' && !isOrgAdmin && lead.status !== 'Enrolled'
+              const restricted = status === 'Enrolled' && !isSystemAdmin && lead.status !== 'Enrolled'
               return (
                 <option key={status} value={status} disabled={restricted}>
                   {restricted ? `${status} (Admin only)` : status}
@@ -302,7 +299,7 @@ function LeadActionComposer({
               )
             })}
           </select>
-          {isOrgAdmin && statusDraft === 'Enrolled' && lead.status !== 'Enrolled' && (
+          {isSystemAdmin && statusDraft === 'Enrolled' && lead.status !== 'Enrolled' && (
             <p className="mt-1 text-[11px] font-medium text-[#047857]">
               Payment status will be prompted when you save.
             </p>
@@ -436,7 +433,6 @@ function LeadActionComposer({
 }
 
 export function ActivityConsolePane({
-  organizationId,
   lead,
   ownerName,
   serviceTypeSuggestions = [],
@@ -484,13 +480,13 @@ export function ActivityConsolePane({
 
   const queryKey = useMemo(
     () =>
-      JSON.stringify([organizationId, lead.id, entryType, sortOrder, page, refreshNonce]),
-    [organizationId, lead.id, entryType, sortOrder, page, refreshNonce],
+      JSON.stringify([lead.id, entryType, sortOrder, page, refreshNonce]),
+    [lead.id, entryType, sortOrder, page, refreshNonce],
   )
 
   const servicesQueryKey = useMemo(
-    () => JSON.stringify([organizationId, lead.id, servicesNonce]),
-    [organizationId, lead.id, servicesNonce],
+    () => JSON.stringify([lead.id, servicesNonce]),
+    [lead.id, servicesNonce],
   )
 
   const isLoading = timelineState.key !== queryKey
@@ -503,7 +499,6 @@ export function ActivityConsolePane({
     const controller = new AbortController()
 
     listLeadActivities(
-      organizationId,
       lead.id,
       {
         page,
@@ -536,13 +531,13 @@ export function ActivityConsolePane({
       })
 
     return () => controller.abort()
-  }, [activeTab, organizationId, lead.id, entryType, sortOrder, page, queryKey, onLeadNotFound])
+  }, [activeTab, lead.id, entryType, sortOrder, page, queryKey, onLeadNotFound])
 
   useEffect(() => {
     if (activeTab !== 'services') return
     const controller = new AbortController()
 
-    listLeadServices(organizationId, lead.id, controller.signal)
+    listLeadServices(lead.id, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
         setServicesState({
@@ -566,7 +561,7 @@ export function ActivityConsolePane({
       })
 
     return () => controller.abort()
-  }, [activeTab, organizationId, lead.id, servicesQueryKey, onLeadNotFound])
+  }, [activeTab, lead.id, servicesQueryKey, onLeadNotFound])
 
   const leadName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
   const isOverdue = !lead.archived_at && isFollowUpOverdue(lead.next_follow_up)
@@ -628,7 +623,7 @@ export function ActivityConsolePane({
     setDeleteServiceError(null)
     setDeletingServiceId(serviceId)
     try {
-      await deleteLeadService(organizationId, lead.id, serviceId)
+      await deleteLeadService(lead.id, serviceId)
       setConfirmDeleteServiceId(null)
       setServicesState((prev) => ({
         key: servicesQueryKey,
@@ -1078,7 +1073,6 @@ export function ActivityConsolePane({
       <div className="te-composer-shell shrink-0 bg-white">
         <LeadActionComposer
           key={lead.id}
-          organizationId={organizationId}
           lead={lead}
           onSuccess={handleComposerSuccess}
           onLeadNotFound={onLeadNotFound}
@@ -1086,7 +1080,6 @@ export function ActivityConsolePane({
       </div>
       <AddServiceModal
         open={isAddServiceOpen}
-        organizationId={organizationId}
         leadId={lead.id}
         leadName={leadName}
         serviceTypeSuggestions={serviceTypeSuggestions}

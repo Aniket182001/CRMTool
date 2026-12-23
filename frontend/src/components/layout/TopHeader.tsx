@@ -3,19 +3,25 @@ import trackEdgeLogo from '../../assets/trackedge-logo.png'
 import { useAuth } from '../../context/auth-context'
 import { useTheme } from '../../context/theme-context'
 import type { UniversalLeadSearchItem } from '../../types/lead'
+import { getEffectiveAvatarUrl, getUserInitials } from '../../utils/avatar'
 import {
+  BarChartIcon,
   CheckIcon,
   ChevronRightIcon,
   ClockAlertIcon,
+  DownloadIcon,
+  EditIcon,
+  LayersIcon,
   LogOutIcon,
   MenuIcon,
   PaletteIcon,
   PlusIcon,
   SendIcon,
   TemplateIcon,
-  TransferIcon,
+  UploadIcon,
   UsersIcon,
 } from '../common/Icons'
+import { NotificationCenter } from './NotificationCenter'
 import { UniversalSearchBar } from './UniversalSearchBar'
 
 interface TopHeaderProps {
@@ -23,8 +29,16 @@ interface TopHeaderProps {
   onSelectOverdue?: () => void
   onOpenAddLead?: () => void
   onSelectUniversalLead?: (item: UniversalLeadSearchItem) => void
+  onSelectNotificationLead?: (leadId: string) => void | Promise<void>
+  notificationRefreshNonce?: number
   onOpenAdminManagement?: () => void
   isAdminPageActive?: boolean
+  onOpenBulkAddLeads?: () => void
+  onOpenExportData?: () => void
+  onOpenEditProfile?: () => void
+  isProfilePageActive?: boolean
+  activePrimaryView?: 'leads' | 'dashboard'
+  onSelectPrimaryView?: (view: 'leads' | 'dashboard') => void
   onOpenTemplates?: () => void
   onOpenBulkMessaging?: () => void
   showRailToggle?: boolean
@@ -32,27 +46,28 @@ interface TopHeaderProps {
   onToggleRail?: () => void
 }
 
-function getUserInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return 'U'
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
-}
-
 export function TopHeader({
   overdueCount,
   onSelectOverdue,
   onOpenAddLead,
   onSelectUniversalLead,
+  onSelectNotificationLead,
+  notificationRefreshNonce = 0,
   onOpenAdminManagement,
   isAdminPageActive = false,
+  onOpenBulkAddLeads,
+  onOpenExportData,
+  onOpenEditProfile,
+  isProfilePageActive = false,
+  activePrimaryView = 'leads',
+  onSelectPrimaryView,
   onOpenTemplates,
   onOpenBulkMessaging,
   showRailToggle = false,
   isRailCollapsed = false,
   onToggleRail,
 }: TopHeaderProps) {
-  const { user, activeOrg, requestSwitchOrganization, logoutSession } = useAuth()
+  const { user, logoutSession } = useAuth()
   const { themeId, activeTheme, themes, setThemeId } = useTheme()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
@@ -85,12 +100,13 @@ export function TopHeader({
     }
   }, [isMenuOpen])
 
-  if (!user || !activeOrg) return null
+  if (!user || !user.role) return null
 
-  const canSwitchOrg = user.memberships.length > 1
+  const isSystemAdmin = user.role === 'ADMIN'
   const hasOverdueCount = typeof overdueCount === 'number'
   const isOverdueUrgent = hasOverdueCount && overdueCount > 0
   const initials = getUserInitials(user.name)
+  const effectiveAvatarUrl = getEffectiveAvatarUrl(user)
 
   async function handleLogout() {
     if (isLoggingOut) return
@@ -119,44 +135,55 @@ export function TopHeader({
 
         <img
           src={trackEdgeLogo}
-          alt="TrackEdge CRM"
+          alt="TrackEdge ERP"
           className="te-header-logo h-6 sm:h-7 w-auto object-contain shrink-0"
         />
         <span className="te-header-divider h-4 w-px bg-[#E5E7EB] hidden sm:inline-block" aria-hidden="true" />
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <span
-            className="te-header-org text-[13px] sm:text-[14px] font-semibold tracking-[-0.01em] truncate max-w-[115px] sm:max-w-[200px] text-[#111827]"
+        <span
+          title={isSystemAdmin ? 'Admin of the system' : 'System user'}
+          className={`te-header-role shrink-0 rounded-md border px-1.5 sm:px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold tracking-wide ${
+            isSystemAdmin
+              ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE]'
+              : 'bg-[#F8FAFC] text-[#4B5563] border-[#E5E7EB]'
+          }`}
+        >
+          {user.role}
+        </span>
+
+        {onSelectPrimaryView && (
+          <nav
+            aria-label="Primary"
+            className="te-header-nav inline-flex items-center rounded-lg p-0.5 gap-0.5 shrink-0 ml-1"
           >
-            {activeOrg.organization_name}
-          </span>
-          <span
-            className={`te-header-role shrink-0 rounded-md border px-1.5 sm:px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold tracking-wide ${
-              activeOrg.role === 'ADMIN'
-                ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE]'
-                : 'bg-[#F8FAFC] text-[#4B5563] border-[#E5E7EB]'
-            }`}
-          >
-            {activeOrg.role}
-          </span>
-          {canSwitchOrg && (
             <button
               type="button"
-              onClick={requestSwitchOrganization}
-              title="Switch organization"
-              className="te-btn te-header-control inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2 sm:px-2.5 py-1 text-[11.5px] sm:text-[12px] font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] hover:border-[#BFDBFE] cursor-pointer shrink-0"
+              aria-current={activePrimaryView === 'leads' && !isAdminPageActive && !isProfilePageActive ? 'page' : undefined}
+              onClick={() => onSelectPrimaryView('leads')}
+              className="te-btn te-header-nav-item rounded-md border border-transparent px-2.5 py-1 text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <TransferIcon className="h-3.5 w-3.5 text-[#0A66FF] shrink-0" />
-              <span className="sm:hidden">Switch</span>
-              <span className="hidden sm:inline">Switch org</span>
+              <LayersIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>Leads</span>
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              aria-current={activePrimaryView === 'dashboard' && !isAdminPageActive && !isProfilePageActive ? 'page' : undefined}
+              onClick={() => onSelectPrimaryView('dashboard')}
+              className="te-btn te-header-nav-item rounded-md border border-transparent px-2.5 py-1 text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <BarChartIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>Dashboard</span>
+            </button>
+          </nav>
+        )}
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
-        <UniversalSearchBar
-          organizationId={activeOrg.organization_id}
-          onSelectAccessibleLead={onSelectUniversalLead}
+        <UniversalSearchBar onSelectAccessibleLead={onSelectUniversalLead} />
+        <NotificationCenter
+          key={user.id}
+          userId={user.id}
+          refreshNonce={notificationRefreshNonce}
+          onOpenLead={onSelectNotificationLead}
         />
 
         {hasOverdueCount && onSelectOverdue && (
@@ -203,11 +230,19 @@ export function TopHeader({
             }`}
           >
             <span
-              className={`te-avatar-inner w-full h-full rounded-full flex items-center justify-center text-[12px] font-semibold tracking-tight text-[#111827] transition-colors ${
+              className={`te-avatar-inner w-full h-full rounded-full overflow-hidden flex items-center justify-center text-[12px] font-semibold tracking-tight text-[#111827] transition-colors ${
                 isMenuOpen ? 'bg-[#F8FAFC]' : 'bg-white hover:bg-[#F8FAFC]'
               }`}
             >
-              {initials}
+              {effectiveAvatarUrl ? (
+                <img
+                  src={effectiveAvatarUrl}
+                  alt={user.name}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                initials
+              )}
             </span>
           </button>
 
@@ -217,29 +252,64 @@ export function TopHeader({
               aria-label="Account menu"
               className="te-menu-surface absolute right-0 mt-2 w-72 rounded-xl border border-[#E5E7EB] bg-white shadow-lg py-1.5 z-50"
             >
-              <div className="px-3.5 py-2.5 border-b border-[#EEF1F4] space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold truncate text-[#111827]">
-                    {user.name}
-                  </span>
-                  <span
-                    data-badge-tone={activeOrg.role === 'ADMIN' ? 'blue' : 'slate'}
-                    className={`te-badge shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
-                      activeOrg.role === 'ADMIN'
-                        ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE]'
-                        : 'bg-[#F8FAFC] text-[#4B5563] border-[#E5E7EB]'
-                    }`}
-                  >
-                    {activeOrg.role}
-                  </span>
+              <div className="px-3.5 py-2.5 border-b border-[#EEF1F4] flex items-center gap-2.5">
+                <div className="h-9 w-9 shrink-0 rounded-full overflow-hidden border border-[#E5E7EB] bg-[#F8FAFC] flex items-center justify-center text-[12px] font-semibold text-[#111827]">
+                  {effectiveAvatarUrl ? (
+                    <img
+                      src={effectiveAvatarUrl}
+                      alt={user.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    initials
+                  )}
                 </div>
-                <p className="text-[11.5px] truncate text-[#6B7280]">
-                  {user.email}
-                </p>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold truncate text-[#111827]">
+                      {user.name}
+                    </span>
+                    <span
+                      data-badge-tone={isSystemAdmin ? 'blue' : 'slate'}
+                      className={`te-badge shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
+                        isSystemAdmin
+                          ? 'bg-[#EFF6FF] text-[#0A66FF] border-[#BFDBFE]'
+                          : 'bg-[#F8FAFC] text-[#4B5563] border-[#E5E7EB]'
+                      }`}
+                    >
+                      {user.role}
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] truncate text-[#6B7280]">
+                    {user.email}
+                  </p>
+                </div>
               </div>
 
               <div className="py-1">
-                {activeOrg.role === 'ADMIN' && onOpenAdminManagement && (
+                {onOpenEditProfile && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenEditProfile()
+                    }}
+                    className={`te-btn w-full px-3.5 py-2 text-left text-[12.5px] font-medium flex items-center justify-between gap-2 text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer ${
+                      isProfilePageActive ? 'bg-[#EFF6FF]' : ''
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <EditIcon className="h-4 w-4 text-[#0A66FF] shrink-0" />
+                      <span>Edit Profile</span>
+                    </span>
+                    {isProfilePageActive && (
+                      <CheckIcon className="h-3.5 w-3.5 text-[#0A66FF] shrink-0" />
+                    )}
+                  </button>
+                )}
+
+                {isSystemAdmin && onOpenAdminManagement && (
                   <button
                     type="button"
                     role="menuitem"
@@ -258,6 +328,36 @@ export function TopHeader({
                     {isAdminPageActive && (
                       <CheckIcon className="h-3.5 w-3.5 text-[#0A66FF] shrink-0" />
                     )}
+                  </button>
+                )}
+
+                {isSystemAdmin && onOpenBulkAddLeads && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenBulkAddLeads()
+                    }}
+                    className="te-btn w-full px-3.5 py-2 text-left text-[12.5px] font-medium flex items-center gap-2.5 text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                  >
+                    <UploadIcon className="h-4 w-4 text-[#0A66FF] shrink-0" />
+                    <span>Bulk Add Leads</span>
+                  </button>
+                )}
+
+                {isSystemAdmin && onOpenExportData && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenExportData()
+                    }}
+                    className="te-btn w-full px-3.5 py-2 text-left text-[12.5px] font-medium flex items-center gap-2.5 text-[#111827] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                  >
+                    <DownloadIcon className="h-4 w-4 text-[#0A66FF] shrink-0" />
+                    <span>Export Data</span>
                   </button>
                 )}
 

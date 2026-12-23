@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react'
-import type { OrganizationMemberItem } from '../../types/auth'
+import type { SystemMemberItem } from '../../types/auth'
 import {
   LEAD_SORT_FIELDS,
   type Lead,
@@ -34,7 +34,7 @@ interface LeadListPaneProps {
   onPageChange: (nextPage: number) => void
   onClearFilters: () => void
   hasActiveFilters: boolean
-  members: OrganizationMemberItem[]
+  members: SystemMemberItem[]
   membersError?: string | null
   isLoading: boolean
   error: string | null

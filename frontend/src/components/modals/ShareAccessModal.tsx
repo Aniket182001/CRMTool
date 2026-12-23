@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { grantLeadAccess, listLeadAccess, revokeLeadAccess } from '../../api/leads'
 import { ApiError } from '../../api/client'
-import type { OrganizationMemberItem } from '../../types/auth'
+import type { SystemMemberItem } from '../../types/auth'
 import { LEAD_PERMISSIONS, type Lead, type LeadAccessItem, type LeadPermission } from '../../types/lead'
 import { getErrorMessage } from '../../utils/errors'
 import { CloseIcon, RefreshIcon, TrashIcon } from '../common/Icons'
@@ -9,9 +9,8 @@ import { ModalDialog } from '../common/ModalDialog'
 
 interface ShareAccessModalProps {
   open: boolean
-  organizationId: string
   lead: Lead | null
-  members: OrganizationMemberItem[]
+  members: SystemMemberItem[]
   membersError?: string | null
   onRetryMembers?: () => void
   onLeadNotFound?: (leadId: string) => void
@@ -20,7 +19,6 @@ interface ShareAccessModalProps {
 
 function ShareAccessBody({
   titleId,
-  organizationId,
   lead,
   members,
   membersError,
@@ -44,14 +42,14 @@ function ShareAccessBody({
   const [isMutating, setIsMutating] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const queryKey = `${organizationId}:${lead.id}:${reloadNonce}`
+  const queryKey = `${lead.id}:${reloadNonce}`
   const isLoading = grantsState.key !== queryKey
   const loadError = grantsState.key === queryKey ? grantsState.error : null
 
   useEffect(() => {
     const controller = new AbortController()
 
-    listLeadAccess(organizationId, lead.id, controller.signal)
+    listLeadAccess(lead.id, controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return
         setGrantsState({ key: queryKey, items, error: null })
@@ -71,7 +69,7 @@ function ShareAccessBody({
       })
 
     return () => controller.abort()
-  }, [organizationId, lead.id, queryKey, onLeadNotFound, onClose])
+  }, [lead.id, queryKey, onLeadNotFound, onClose])
 
   const eligibleMembers = members.filter((m) => m.user_id !== lead.owner_id)
   const leadName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
@@ -82,7 +80,7 @@ function ShareAccessBody({
     setActionError(null)
     setIsMutating(true)
     try {
-      const updatedGrant = await grantLeadAccess(organizationId, lead.id, selectedUserId, {
+      const updatedGrant = await grantLeadAccess(lead.id, selectedUserId, {
         permission: selectedPermission,
       })
       setGrantsState((prev) => {
@@ -115,7 +113,7 @@ function ShareAccessBody({
     setActionError(null)
     setIsMutating(true)
     try {
-      const updated = await grantLeadAccess(organizationId, lead.id, userId, { permission })
+      const updated = await grantLeadAccess(lead.id, userId, { permission })
       setGrantsState((prev) => ({
         ...prev,
         items: prev.items.map((item) => (item.user_id === userId ? updated : item)),
@@ -140,7 +138,7 @@ function ShareAccessBody({
     setActionError(null)
     setIsMutating(true)
     try {
-      await revokeLeadAccess(organizationId, lead.id, userId)
+      await revokeLeadAccess(lead.id, userId)
       setGrantsState((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.user_id !== userId),
@@ -228,7 +226,7 @@ function ShareAccessBody({
                 ? 'Members list unavailable'
                 : eligibleMembers.length === 0
                   ? 'No other active members available'
-                  : 'Select an organization member...'}
+                  : 'Select a system user...'}
             </option>
             {eligibleMembers.map((member) => (
               <option key={member.user_id} value={member.user_id}>
@@ -372,7 +370,6 @@ export function ShareAccessModal(props: ShareAccessModalProps) {
       {props.lead ? (
         <ShareAccessBody
           titleId={titleId}
-          organizationId={props.organizationId}
           lead={props.lead}
           members={props.members}
           membersError={props.membersError}

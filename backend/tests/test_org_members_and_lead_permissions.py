@@ -76,8 +76,7 @@ def auth_headers(user: User) -> dict:
 
 
 async def _seed_org_fixture(db_session: AsyncSession):
-    org = Organization(name="Directory Org", slug=f"dir-{uuid.uuid4().hex[:6]}")
-    other_org = Organization(name="Other Org", slug=f"other-{uuid.uuid4().hex[:6]}")
+    org = Organization(name="Directory System", slug=f"dir-{uuid.uuid4().hex[:6]}")
 
     admin = User(name="Zara Admin", email="zara.admin@aiqm.edu", password_hash=hash_password("Pass12345!"), is_active=True)
     owner = User(name="Alice Owner", email="alice.owner@aiqm.edu", password_hash=hash_password("Pass12345!"), is_active=True)
@@ -87,7 +86,7 @@ async def _seed_org_fixture(db_session: AsyncSession):
     inactive_user = User(name="Inactive User", email="inactive@aiqm.edu", password_hash=hash_password("Pass12345!"), is_active=False)
     outsider = User(name="Outside User", email="outside@aiqm.edu", password_hash=hash_password("Pass12345!"), is_active=True)
 
-    db_session.add_all([org, other_org, admin, owner, editor, viewer, suspended_user, inactive_user, outsider])
+    db_session.add_all([org, admin, owner, editor, viewer, suspended_user, inactive_user, outsider])
     await db_session.commit()
 
     db_session.add_all([
@@ -97,13 +96,11 @@ async def _seed_org_fixture(db_session: AsyncSession):
         OrganizationMembership(organization_id=org.id, user_id=viewer.id, role=OrgRole.MEMBER.value, status=MembershipStatus.ACTIVE.value),
         OrganizationMembership(organization_id=org.id, user_id=suspended_user.id, role=OrgRole.MEMBER.value, status=MembershipStatus.SUSPENDED.value),
         OrganizationMembership(organization_id=org.id, user_id=inactive_user.id, role=OrgRole.MEMBER.value, status=MembershipStatus.ACTIVE.value),
-        OrganizationMembership(organization_id=other_org.id, user_id=outsider.id, role=OrgRole.ADMIN.value, status=MembershipStatus.ACTIVE.value),
     ])
     await db_session.commit()
 
     return {
         "org": org,
-        "other_org": other_org,
         "admin": admin,
         "owner": owner,
         "editor": editor,
@@ -120,17 +117,16 @@ async def test_list_organization_members_security_filtering_and_privacy(
 ):
     """Verify /members returns only active members without email/role, accessible to ADMIN and MEMBER."""
     env = await _seed_org_fixture(db_session)
-    org = env["org"]
 
-    # 1. Both ADMIN and regular MEMBER can list active members
+    # 1. Both ADMIN and regular MEMBER can list active system users
     for caller in (env["admin"], env["owner"]):
         res = await client.get(
-            f"/api/v1/organizations/{org.id}/members",
+            "/api/v1/system/members",
             headers=auth_headers(caller),
         )
         assert res.status_code == 200
         items = res.json()
-        # Only 4 active users with ACTIVE membership (excludes suspended, inactive, outsider)
+        # Only 4 active users with ACTIVE membership (excludes suspended, inactive, unassigned)
         assert [i["name"] for i in items] == [
             "Alice Owner",
             "bob editor",
@@ -145,33 +141,26 @@ async def test_list_organization_members_security_filtering_and_privacy(
 
     # 2. Trailing slash compatibility
     res_slash = await client.get(
-        f"/api/v1/organizations/{org.id}/members/",
+        "/api/v1/system/members/",
         headers=auth_headers(env["viewer"]),
     )
     assert res_slash.status_code == 200
     assert len(res_slash.json()) == 4
 
-    # 3. Suspended member, cross-org outsider, and unknown org -> 404 Organization not found
+    # 3. Suspended user & unassigned user -> 403
     for blocked in (env["suspended"], env["outsider"]):
         r_blocked = await client.get(
-            f"/api/v1/organizations/{org.id}/members",
+            "/api/v1/system/members",
             headers=auth_headers(blocked),
         )
-        assert r_blocked.status_code == 404
-        assert r_blocked.json()["detail"] == "Organization not found"
-
-    r_unknown_org = await client.get(
-        f"/api/v1/organizations/{uuid.uuid4()}/members",
-        headers=auth_headers(env["admin"]),
-    )
-    assert r_unknown_org.status_code == 404
+        assert r_blocked.status_code == 403
 
     # 4. Unauthenticated & deactivated user -> 401
-    r_unauth = await client.get(f"/api/v1/organizations/{org.id}/members")
+    r_unauth = await client.get("/api/v1/system/members")
     assert r_unauth.status_code == 401
 
     r_inactive = await client.get(
-        f"/api/v1/organizations/{org.id}/members",
+        "/api/v1/system/members",
         headers=auth_headers(env["inactive"]),
     )
     assert r_inactive.status_code == 401
@@ -183,7 +172,6 @@ async def test_lead_response_current_user_permission_across_endpoints(
 ):
     """Verify current_user_permission across single-lead, list, archived, update, and transfer endpoints."""
     env = await _seed_org_fixture(db_session)
-    org = env["org"]
     admin = env["admin"]
     owner = env["owner"]
     editor = env["editor"]
@@ -191,7 +179,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # 1. POST /leads as ADMIN assigning owner=owner -> ADMIN
     res_create_admin = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "AdminAssigned", "phone_1": "9876500001", "owner_id": str(owner.id)},
         headers=auth_headers(admin),
     )
@@ -201,7 +189,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # 2. POST /leads as MEMBER (owner=self) -> OWNER
     res_create_member = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "EditorOwned", "phone_1": "9876500002"},
         headers=auth_headers(editor),
     )
@@ -226,7 +214,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
         (viewer, "VIEW"),
     ]:
         r_get = await client.get(
-            f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}",
+            f"/api/v1/leads/{lead_shared_id}",
             headers=auth_headers(caller),
         )
         assert r_get.status_code == 200
@@ -234,7 +222,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # 4. GET /leads list returns accurate mixed permissions for editor (OWNER + EDIT) & admin (ADMIN)
     r_list_editor = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_headers(editor),
     )
     assert r_list_editor.status_code == 200
@@ -242,7 +230,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
     assert editor_perms == {"AdminAssigned": "EDIT", "EditorOwned": "OWNER"}
 
     r_list_admin = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_headers(admin),
     )
     assert r_list_admin.status_code == 200
@@ -250,7 +238,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # 5. PATCH /leads/{lead_id} preserves caller permission
     r_patch_editor = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}",
+        f"/api/v1/leads/{lead_shared_id}",
         json={"notes": "Edited by shared editor"},
         headers=auth_headers(editor),
     )
@@ -259,21 +247,21 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # 6. POST /archive, idempotent POST /archive, GET /leads/archived, and POST /restore preserve permission
     r_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}/archive",
+        f"/api/v1/leads/{lead_shared_id}/archive",
         headers=auth_headers(owner),
     )
     assert r_arch.status_code == 200
     assert r_arch.json()["current_user_permission"] == "OWNER"
 
     r_arch_idem = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}/archive",
+        f"/api/v1/leads/{lead_shared_id}/archive",
         headers=auth_headers(admin),
     )
     assert r_arch_idem.status_code == 200
     assert r_arch_idem.json()["current_user_permission"] == "ADMIN"
 
     r_archived_list = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/archived",
+        "/api/v1/leads/archived",
         headers=auth_headers(viewer),
     )
     assert r_archived_list.status_code == 200
@@ -281,7 +269,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
     assert r_archived_list.json()["items"][0]["current_user_permission"] == "VIEW"
 
     r_restore = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}/restore",
+        f"/api/v1/leads/{lead_shared_id}/restore",
         headers=auth_headers(owner),
     )
     assert r_restore.status_code == 200
@@ -290,7 +278,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
     # 7. PATCH /owner transfer behavior:
     # Former non-admin owner transferring without residual grant -> current_user_permission becomes None
     r_transfer = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}/owner",
+        f"/api/v1/leads/{lead_shared_id}/owner",
         json={"new_owner_id": str(viewer.id)},
         headers=auth_headers(owner),
     )
@@ -300,7 +288,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # New owner (viewer) now sees OWNER
     r_new_owner = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}",
+        f"/api/v1/leads/{lead_shared_id}",
         headers=auth_headers(viewer),
     )
     assert r_new_owner.status_code == 200
@@ -308,7 +296,7 @@ async def test_lead_response_current_user_permission_across_endpoints(
 
     # Admin transferring still retains ADMIN
     r_admin_transfer = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_shared_id}/owner",
+        f"/api/v1/leads/{lead_shared_id}/owner",
         json={"new_owner_id": str(owner.id)},
         headers=auth_headers(admin),
     )

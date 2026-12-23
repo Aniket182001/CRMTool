@@ -14,8 +14,10 @@ from app.models.crm import (
     LeadActivity,
     LeadComment,
     LeadService,
+    Course,
     UserMessageTemplate,
     UserEmailList,
+    UserNotification,
 )
 
 __all__ = [
@@ -33,6 +35,8 @@ __all__ = [
     "LeadActivity",
     "LeadComment",
     "LeadService",
+    "Course",
     "UserMessageTemplate",
     "UserEmailList",
+    "UserNotification",
 ]

@@ -1,5 +1,6 @@
 import { apiRequest } from './client'
 import type {
+  CourseItemResponse,
   FollowUpStatus,
   Lead,
   LeadAccessGrantRequest,
@@ -65,65 +66,87 @@ function buildLeadQueryString(params: ListLeadsParams, includeArchived: boolean)
 }
 
 export async function listLeads(
-  organizationId: string,
   params: ListLeadsParams = {},
   signal?: AbortSignal,
 ): Promise<LeadListResponse> {
   const query = buildLeadQueryString(params, true)
-  return apiRequest<LeadListResponse>(`/organizations/${organizationId}/leads${query}`, {
+  return apiRequest<LeadListResponse>(`/leads${query}`, {
     method: 'GET',
     signal,
   })
 }
 
 export async function listArchivedLeads(
-  organizationId: string,
   params: Omit<ListLeadsParams, 'archived'> = {},
   signal?: AbortSignal,
 ): Promise<LeadListResponse> {
   const query = buildLeadQueryString(params, false)
-  return apiRequest<LeadListResponse>(`/organizations/${organizationId}/leads/archived${query}`, {
+  return apiRequest<LeadListResponse>(`/leads/archived${query}`, {
     method: 'GET',
     signal,
   })
 }
 
 export async function getLead(
-  organizationId: string,
   leadId: string,
   signal?: AbortSignal,
 ): Promise<Lead> {
-  return apiRequest<Lead>(`/organizations/${organizationId}/leads/${leadId}`, {
+  return apiRequest<Lead>(`/leads/${leadId}`, {
     method: 'GET',
     signal,
   })
 }
 
-export async function createLead(organizationId: string, payload: LeadCreate): Promise<Lead> {
-  return apiRequest<Lead>(`/organizations/${organizationId}/leads`, {
+export async function createLead(payload: LeadCreate): Promise<Lead> {
+  return apiRequest<Lead>('/leads', {
     method: 'POST',
     body: payload,
   })
 }
 
 export async function listLeadServiceTypes(
-  organizationId: string,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  return apiRequest<string[]>(`/organizations/${organizationId}/leads/service-types`, {
+  return apiRequest<string[]>('/leads/service-types', {
+    method: 'GET',
+    signal,
+  })
+}
+
+export async function listLeadCourses(
+  signal?: AbortSignal,
+): Promise<string[]> {
+  return apiRequest<string[]>('/leads/courses', {
+    method: 'GET',
+    signal,
+  })
+}
+
+export async function addCourseToCatalog(
+  name: string,
+): Promise<CourseItemResponse> {
+  return apiRequest<CourseItemResponse>('/leads/courses', {
+    method: 'POST',
+    body: { name },
+  })
+}
+
+export async function listLeadSources(
+  signal?: AbortSignal,
+): Promise<string[]> {
+  return apiRequest<string[]>('/leads/sources', {
     method: 'GET',
     signal,
   })
 }
 
 export async function universalSearchLeads(
-  organizationId: string,
   query: string,
   signal?: AbortSignal,
 ): Promise<UniversalLeadSearchResponse> {
   const qs = new URLSearchParams({ q: query })
   return apiRequest<UniversalLeadSearchResponse>(
-    `/organizations/${organizationId}/leads/universal-search?${qs.toString()}`,
+    `/leads/universal-search?${qs.toString()}`,
     {
       method: 'GET',
       signal,
@@ -132,12 +155,11 @@ export async function universalSearchLeads(
 }
 
 export async function listLeadServices(
-  organizationId: string,
   leadId: string,
   signal?: AbortSignal,
 ): Promise<LeadServiceListResponse> {
   return apiRequest<LeadServiceListResponse>(
-    `/organizations/${organizationId}/leads/${leadId}/services`,
+    `/leads/${leadId}/services`,
     {
       method: 'GET',
       signal,
@@ -146,12 +168,11 @@ export async function listLeadServices(
 }
 
 export async function addLeadService(
-  organizationId: string,
   leadId: string,
   payload: LeadServiceCreate,
 ): Promise<LeadServiceItem> {
   return apiRequest<LeadServiceItem>(
-    `/organizations/${organizationId}/leads/${leadId}/services`,
+    `/leads/${leadId}/services`,
     {
       method: 'POST',
       body: payload,
@@ -160,12 +181,11 @@ export async function addLeadService(
 }
 
 export async function deleteLeadService(
-  organizationId: string,
   leadId: string,
   serviceId: string,
 ): Promise<LeadServiceDeleteResponse> {
   return apiRequest<LeadServiceDeleteResponse>(
-    `/organizations/${organizationId}/leads/${leadId}/services/${serviceId}`,
+    `/leads/${leadId}/services/${serviceId}`,
     {
       method: 'DELETE',
     },
@@ -173,11 +193,10 @@ export async function deleteLeadService(
 }
 
 export async function updateLead(
-  organizationId: string,
   leadId: string,
   payload: LeadUpdate,
 ): Promise<Lead> {
-  return apiRequest<Lead>(`/organizations/${organizationId}/leads/${leadId}`, {
+  return apiRequest<Lead>(`/leads/${leadId}`, {
     method: 'PATCH',
     body: payload,
   })
@@ -191,7 +210,6 @@ export interface ListActivitiesParams {
 }
 
 export async function listLeadActivities(
-  organizationId: string,
   leadId: string,
   params: ListActivitiesParams = {},
   signal?: AbortSignal,
@@ -204,7 +222,7 @@ export async function listLeadActivities(
   const encoded = qs.toString()
   const query = encoded ? `?${encoded}` : ''
   return apiRequest<LeadTimelineResponse>(
-    `/organizations/${organizationId}/leads/${leadId}/activities${query}`,
+    `/leads/${leadId}/activities${query}`,
     {
       method: 'GET',
       signal,
@@ -213,12 +231,11 @@ export async function listLeadActivities(
 }
 
 export async function createLeadComment(
-  organizationId: string,
   leadId: string,
   payload: LeadCommentCreate,
 ): Promise<LeadTimelineItem> {
   return apiRequest<LeadTimelineItem>(
-    `/organizations/${organizationId}/leads/${leadId}/comments`,
+    `/leads/${leadId}/comments`,
     {
       method: 'POST',
       body: payload,
@@ -227,12 +244,11 @@ export async function createLeadComment(
 }
 
 export async function listLeadAccess(
-  organizationId: string,
   leadId: string,
   signal?: AbortSignal,
 ): Promise<LeadAccessItem[]> {
   return apiRequest<LeadAccessItem[]>(
-    `/organizations/${organizationId}/leads/${leadId}/access`,
+    `/leads/${leadId}/access`,
     {
       method: 'GET',
       signal,
@@ -241,13 +257,12 @@ export async function listLeadAccess(
 }
 
 export async function grantLeadAccess(
-  organizationId: string,
   leadId: string,
   userId: string,
   payload: LeadAccessGrantRequest,
 ): Promise<LeadAccessItem> {
   return apiRequest<LeadAccessItem>(
-    `/organizations/${organizationId}/leads/${leadId}/access/${userId}`,
+    `/leads/${leadId}/access/${userId}`,
     {
       method: 'PUT',
       body: payload,
@@ -256,12 +271,11 @@ export async function grantLeadAccess(
 }
 
 export async function revokeLeadAccess(
-  organizationId: string,
   leadId: string,
   userId: string,
 ): Promise<LeadAccessRevokeResponse> {
   return apiRequest<LeadAccessRevokeResponse>(
-    `/organizations/${organizationId}/leads/${leadId}/access/${userId}`,
+    `/leads/${leadId}/access/${userId}`,
     {
       method: 'DELETE',
     },
@@ -269,24 +283,23 @@ export async function revokeLeadAccess(
 }
 
 export async function transferLeadOwner(
-  organizationId: string,
   leadId: string,
   payload: LeadOwnerTransferRequest,
 ): Promise<Lead> {
-  return apiRequest<Lead>(`/organizations/${organizationId}/leads/${leadId}/owner`, {
+  return apiRequest<Lead>(`/leads/${leadId}/owner`, {
     method: 'PATCH',
     body: payload,
   })
 }
 
-export async function archiveLead(organizationId: string, leadId: string): Promise<Lead> {
-  return apiRequest<Lead>(`/organizations/${organizationId}/leads/${leadId}/archive`, {
+export async function archiveLead(leadId: string): Promise<Lead> {
+  return apiRequest<Lead>(`/leads/${leadId}/archive`, {
     method: 'POST',
   })
 }
 
-export async function restoreLead(organizationId: string, leadId: string): Promise<Lead> {
-  return apiRequest<Lead>(`/organizations/${organizationId}/leads/${leadId}/restore`, {
+export async function restoreLead(leadId: string): Promise<Lead> {
+  return apiRequest<Lead>(`/leads/${leadId}/restore`, {
     method: 'POST',
   })
 }

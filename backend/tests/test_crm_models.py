@@ -92,13 +92,14 @@ async def test_user_email_uniqueness(db_session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_organization_slug_uniqueness(db_session: AsyncSession):
-    """Enforce uniqueness constraint on organization slug."""
-    org1 = Organization(name="Org One", slug="my-org")
-    org2 = Organization(name="Org Two", slug="my-org")
+async def test_single_system_organization_constraint(db_session: AsyncSession):
+    """Enforce single-system invariant: at most one Organization row may exist."""
+    org1 = Organization(name="Org One", slug="org-one")
     db_session.add(org1)
     await db_session.commit()
+    assert org1.singleton_key == 1
 
+    org2 = Organization(name="Org Two", slug="org-two")
     db_session.add(org2)
     with pytest.raises(IntegrityError):
         await db_session.commit()
@@ -480,43 +481,13 @@ async def test_organization_cascade_deletion(db_session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_multi_organization_membership(db_session: AsyncSession):
-    """3. Multi-organization membership:
-    Verify that one User can belong to two organizations simultaneously with different roles.
-    """
-    user = User(name="Multi Org User", email="multiorg@aiqm.edu")
-    org1 = Organization(name="AIQM Branch 1", slug="aiqm-branch-1")
-    org2 = Organization(name="AIQM Branch 2", slug="aiqm-branch-2")
-    db_session.add_all([user, org1, org2])
-    await db_session.commit()
-
-    # User is ADMIN in Org 1
-    mem1 = OrganizationMembership(
-        organization_id=org1.id,
-        user_id=user.id,
-        role=OrgRole.ADMIN.value,
-        status=MembershipStatus.ACTIVE.value,
-    )
-    # User is MEMBER in Org 2
-    mem2 = OrganizationMembership(
-        organization_id=org2.id,
-        user_id=user.id,
-        role=OrgRole.MEMBER.value,
-        status=MembershipStatus.ACTIVE.value,
-    )
-    db_session.add_all([mem1, mem2])
-    await db_session.commit()
-
-    # Verify both memberships exist
-    res = await db_session.execute(
-        select(OrganizationMembership).where(OrganizationMembership.user_id == user.id)
-    )
-    memberships = res.scalars().all()
-    assert len(memberships) == 2
-
-    roles = {m.organization_id: m.role for m in memberships}
-    assert roles[org1.id] == "ADMIN"
-    assert roles[org2.id] == "MEMBER"
+async def test_organization_singleton_key_check_constraint(db_session: AsyncSession):
+    """Enforce CHECK (singleton_key = 1) on Organization."""
+    org = Organization(name="Invalid Singleton", slug="invalid-singleton", singleton_key=2)
+    db_session.add(org)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+    await db_session.rollback()
 
 
 @pytest.mark.asyncio

@@ -12,12 +12,16 @@ export function interpolateTemplate(text: string, lead: Lead): string {
   const firstName = lead.first_name?.trim() ?? ''
   const lastName = lead.last_name?.trim() ?? ''
   const fullName = lastName ? `${firstName} ${lastName}`.trim() : firstName
+  const effectiveServiceLabel =
+    lead.service_type === 'Corporate' && lead.service_name?.trim()
+      ? lead.service_name.trim()
+      : (lead.service_type?.trim() ?? '')
   const values: Record<string, string> = {
     first_name: firstName,
     name: fullName,
     lead_id: lead.lead_code ?? lead.id,
     course: lead.course?.trim() ?? '',
-    service_type: lead.service_type?.trim() ?? '',
+    service_type: effectiveServiceLabel,
   }
 
   return text.replace(

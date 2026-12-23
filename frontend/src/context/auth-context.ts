@@ -1,16 +1,15 @@
 import { createContext, useContext } from 'react'
-import type { LoginRequest, UserMeResponse, UserMembershipItem } from '../types/auth'
+import type { LoginRequest, UserMeResponse } from '../types/auth'
 
 export interface AuthContextValue {
   user: UserMeResponse | null
-  activeOrg: UserMembershipItem | null
   isInitializing: boolean
   sessionNotice: string | null
   clearSessionNotice: () => void
   loginWithCredentials: (credentials: LoginRequest) => Promise<void>
   logoutSession: () => Promise<void>
-  selectOrganization: (organizationId: string) => void
-  requestSwitchOrganization: () => void
+  setUserProfile: (nextUser: UserMeResponse) => void
+  refreshUser: () => Promise<UserMeResponse | null>
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

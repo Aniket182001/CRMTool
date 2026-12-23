@@ -1224,3 +1224,187 @@ dialog.te-drawer::backdrop {
 :is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-pane .text-\[\#92400E\] {
   color: #fcd34d;
 }
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .te-notif-unread {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .bg-\[\#FEF2F2\] {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .border-\[\#FECACA\] {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .text-\[\#B91C1C\] {
+  color: #fca5a5;
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .text-\[\#166534\] {
+  color: #6ee7b7;
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .bg-\[\#EFF6FF\] {
+  background-color: rgba(37, 99, 235, 0.18);
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .border-\[\#BFDBFE\] {
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-menu-surface .text-\[\#0A66FF\] {
+  color: #93c5fd;
+}
+
+:root[data-theme="wooden"] .te-menu-surface .te-notif-unread {
+  background-color: rgba(224, 130, 29, 0.11);
+}
+
+/* ============================================================================
+   Header Navigation Pills (Leads <-> Dashboard) & Analytics Dashboard Tokens
+   ============================================================================ */
+.te-header-nav {
+  background-color: var(--te-surface-muted);
+  border: 1px solid var(--te-border-subtle);
+}
+
+.te-header-nav-item {
+  color: var(--te-ink-secondary);
+}
+
+.te-header-nav-item:hover:not([aria-current="page"]) {
+  color: var(--te-ink-primary);
+  background-color: var(--te-surface-subtle);
+}
+
+.te-header-nav-item[aria-current="page"] {
+  background-color: var(--te-surface);
+  color: var(--te-ink-primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  border-color: var(--te-border-subtle);
+}
+
+:root[data-theme="wooden"] .te-header-nav,
+:root[data-theme="emerald"] .te-header-nav,
+:root[data-theme="royal"] .te-header-nav {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+:root[data-theme="wooden"] .te-header-nav-item,
+:root[data-theme="emerald"] .te-header-nav-item,
+:root[data-theme="royal"] .te-header-nav-item {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+:root[data-theme="wooden"] .te-header-nav-item:hover:not([aria-current="page"]),
+:root[data-theme="emerald"] .te-header-nav-item:hover:not([aria-current="page"]),
+:root[data-theme="royal"] .te-header-nav-item:hover:not([aria-current="page"]) {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+:root[data-theme="wooden"] .te-header-nav-item[aria-current="page"],
+:root[data-theme="emerald"] .te-header-nav-item[aria-current="page"],
+:root[data-theme="royal"] .te-header-nav-item[aria-current="page"] {
+  background-color: #ffffff;
+  color: #111827;
+  border-color: transparent;
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-header-nav {
+  background-color: #16181f;
+  border-color: #2d3343;
+}
+
+:is(:root[data-theme="graphite"], :root[data-theme="midnight"]) .te-header-nav-item[aria-current="page"] {
+  background-color: #252b3b;
+  color: #f8fafc;
+  border-color: #3b445b;
+}
+
+.te-dash-page {
+  background-color: var(--te-canvas);
+  color: var(--te-ink-primary);
+}
+
+.te-dash-surface {
+  background-color: var(--te-surface);
+  border-color: var(--te-border-subtle);
+  color: var(--te-ink-primary);
+}
+
+.te-dash-muted {
+  background-color: var(--te-surface-muted);
+  border-color: var(--te-border-subtle);
+  color: var(--te-ink-secondary);
+}
+
+.te-dash-text-primary {
+  color: var(--te-ink-primary);
+}
+
+.te-dash-text-secondary {
+  color: var(--te-ink-secondary);
+}
+
+.te-dash-text-muted {
+  color: var(--te-ink-muted);
+}
+
+.te-dash-border {
+  border-color: var(--te-border-subtle);
+}
+
+.te-dash-row-border {
+  border-color: var(--te-border-row);
+}
+
+.te-dash-accent-text {
+  color: var(--te-brand-primary);
+}
+
+.te-dash-input {
+  background-color: var(--te-surface);
+  border-color: var(--te-border-subtle);
+  color: var(--te-ink-primary);
+}
+
+.te-dash-input:focus {
+  border-color: var(--te-brand-primary);
+  outline: 2px solid color-mix(in srgb, var(--te-brand-primary) 22%, transparent);
+  outline-offset: 0;
+}
+
+.te-dash-chip {
+  background-color: var(--te-surface-muted);
+  border-color: var(--te-border-subtle);
+  color: var(--te-ink-ui);
+}
+
+.te-dash-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--te-surface-muted) 0%,
+    var(--te-surface-subtle) 50%,
+    var(--te-surface-muted) 100%
+  );
+  background-size: 200% 100%;
+  animation: teDashShimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes teDashShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .te-dash-skeleton {
+    animation: none;
+  }
+}

@@ -1,18 +1,24 @@
 """Authentication endpoints: CSRF bootstrap, cookie login, logout, and current-user profile."""
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import get_current_user
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_access_token, generate_csrf_token, verify_password
+from app.core.security import (
+    create_access_token,
+    generate_csrf_token,
+    validate_image_data_url,
+    verify_password,
+)
 from app.models.crm import MembershipStatus, Organization, OrganizationMembership, User
+from app.schemas.lead import validate_phone_number
 
 logger = logging.getLogger(__name__)
 
@@ -32,22 +38,50 @@ class CsrfTokenResponse(BaseModel):
     csrf_token: str
 
 
-class UserMembershipItemResponse(BaseModel):
-    organization_id: str
-    organization_name: str
-    role: str
-    is_active: bool
-
-
 class UserMeResponse(BaseModel):
     id: str
     name: str
     email: str
+    phone: Optional[str] = None
+    avatar_url: Optional[str] = None
+    role: Optional[Literal["ADMIN", "MEMBER"]] = None
+    system_icon_url: Optional[str] = None
     is_active: bool
     created_at: datetime
-    memberships: List[UserMembershipItemResponse] = []
 
     model_config = {"from_attributes": True}
+
+
+class ProfileUpdateRequest(BaseModel):
+    """Self-service profile update payload. Email is intentionally excluded (admin-only)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    avatar_url: Optional[str] = Field(default=None, max_length=750000)
+
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Name cannot be blank.")
+        return cleaned
+
+    @field_validator("phone", mode="after")
+    @classmethod
+    def validate_phone(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not value.strip():
+            return None
+        return validate_phone_number(value)
+
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def validate_avatar(cls, value: Optional[str]) -> Optional[str]:
+        return validate_image_data_url(value)
 
 
 class LoginResponse(BaseModel):
@@ -131,29 +165,53 @@ def _clear_auth_cookies(response: Response) -> None:
     )
 
 
-async def _fetch_active_memberships(
+async def _fetch_system_access(
     user: User, db: AsyncSession
-) -> List[UserMembershipItemResponse]:
-    """Load only active organization memberships belonging to the authenticated user."""
-    stmt = (
-        select(OrganizationMembership, Organization)
-        .join(Organization, OrganizationMembership.organization_id == Organization.id)
-        .where(
-            OrganizationMembership.user_id == user.id,
-            OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+) -> tuple[Optional[Literal["ADMIN", "MEMBER"]], Optional[str]]:
+    """Resolve the user's single-system active role and the system's default icon."""
+    system = (
+        await db.execute(
+            select(Organization)
+            .order_by(Organization.created_at.asc(), Organization.id.asc())
+            .limit(1)
         )
-        .order_by(OrganizationMembership.created_at.asc(), Organization.id.asc())
+    ).scalar_one_or_none()
+    if system is None:
+        return None, None
+
+    membership = (
+        await db.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == system.id,
+                OrganizationMembership.user_id == user.id,
+                OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+            )
+        )
+    ).scalar_one_or_none()
+    role: Optional[Literal["ADMIN", "MEMBER"]] = (
+        membership.role
+        if membership is not None and membership.role in ("ADMIN", "MEMBER")
+        else None
     )
-    res = await db.execute(stmt)
-    return [
-        UserMembershipItemResponse(
-            organization_id=str(org.id),
-            organization_name=org.name,
-            role=membership.role,
-            is_active=True,
-        )
-        for membership, org in res.all()
-    ]
+    return role, system.icon_url
+
+
+def _build_user_me_response(
+    user: User,
+    role: Optional[Literal["ADMIN", "MEMBER"]],
+    system_icon_url: Optional[str],
+) -> UserMeResponse:
+    return UserMeResponse(
+        id=str(user.id),
+        name=user.name,
+        email=user.email,
+        phone=user.phone,
+        avatar_url=user.avatar_url,
+        role=role,
+        system_icon_url=system_icon_url,
+        is_active=user.is_active,
+        created_at=user.created_at,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -198,18 +256,11 @@ async def login(
     _set_csrf_cookie(response, rotated_csrf)
     response.headers["Cache-Control"] = "no-store"
 
-    memberships = await _fetch_active_memberships(user, db)
+    role, system_icon_url = await _fetch_system_access(user, db)
     return LoginResponse(
         authenticated=True,
         csrf_token=rotated_csrf,
-        user=UserMeResponse(
-            id=str(user.id),
-            name=user.name,
-            email=user.email,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            memberships=memberships,
-        ),
+        user=_build_user_me_response(user, role, system_icon_url),
     )
 
 
@@ -241,17 +292,50 @@ async def me(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> UserMeResponse:
-    """Return the authenticated user's profile and active organization memberships.
+    """Return the authenticated user's profile and active system role.
 
     ``password_hash`` is deliberately excluded from the response model.
-    Suspended or inactive memberships are omitted.
+    Suspended or unassigned users receive ``role = None``.
     """
-    memberships = await _fetch_active_memberships(current_user, db)
-    return UserMeResponse(
-        id=str(current_user.id),
-        name=current_user.name,
-        email=current_user.email,
-        is_active=current_user.is_active,
-        created_at=current_user.created_at,
-        memberships=memberships,
-    )
+    role, system_icon_url = await _fetch_system_access(current_user, db)
+    return _build_user_me_response(current_user, role, system_icon_url)
+
+
+@router.patch("/me", response_model=UserMeResponse)
+@router.patch("/me/", response_model=UserMeResponse, include_in_schema=False)
+async def update_me(
+    payload: ProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> UserMeResponse:
+    """Update the authenticated user's own name, phone number, and/or profile photo.
+
+    Email is locked and can only be edited by an admin of the system.
+    """
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Update payload cannot be empty",
+        )
+
+    if "name" in updates:
+        if updates["name"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Name cannot be null.",
+            )
+        current_user.name = updates["name"]
+
+    if "phone" in updates:
+        current_user.phone = updates["phone"]
+
+    if "avatar_url" in updates:
+        current_user.avatar_url = updates["avatar_url"]
+
+    current_user.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(current_user)
+
+    role, system_icon_url = await _fetch_system_access(current_user, db)
+    return _build_user_me_response(current_user, role, system_icon_url)

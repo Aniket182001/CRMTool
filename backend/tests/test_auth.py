@@ -248,7 +248,9 @@ async def test_login_success_sets_httponly_and_csrf_cookies(
     assert "csrf_token" in data
     assert data["csrf_token"] != pre_csrf  # Rotated on login
     assert data["user"]["email"] == active_user.email
-    assert data["user"]["memberships"] == []
+    assert data["user"]["role"] is None
+    assert data["user"]["system_icon_url"] is None
+    assert "memberships" not in data["user"]
 
     set_cookie_headers = response.headers.get_list("set-cookie")
     auth_cookie_hdr = next(h for h in set_cookie_headers if h.startswith(f"{settings.AUTH_COOKIE_NAME}="))
@@ -331,7 +333,9 @@ async def test_me_returns_user_profile_via_cookie_only(client: AsyncClient, acti
     assert data["email"] == active_user.email
     assert data["name"] == active_user.name
     assert data["is_active"] is True
-    assert data["memberships"] == []
+    assert data["role"] is None
+    assert data["system_icon_url"] is None
+    assert "memberships" not in data
     assert "password_hash" not in data
     assert "password" not in me_r.text
 
@@ -366,48 +370,44 @@ async def test_me_with_invalid_cookie_token_returns_401(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_me_membership_discovery_zero_one_multiple_and_suspended(
+async def test_me_exposes_single_system_role_and_system_icon(
     client: AsyncClient, db_session: AsyncSession
 ):
-    """/auth/me exposes only active memberships belonging to the current user."""
+    """/auth/me exposes active role and system_icon_url for the single system."""
     user = User(
         id=uuid.uuid4(),
-        name="Multi Org User",
-        email="multiorg@example.com",
+        name="System User",
+        email="systemuser@example.com",
         password_hash=hash_password("Str0ngPass!"),
         is_active=True,
     )
     other_user = User(
         id=uuid.uuid4(),
         name="Other User",
-        email="otherorguser@example.com",
+        email="otheruser@example.com",
         password_hash=hash_password("Str0ngPass!"),
         is_active=True,
     )
-    org1 = Organization(name="Alpha Academy", slug="alpha-acad")
-    org2 = Organization(name="Beta Institute", slug="beta-inst")
-    org_susp = Organization(name="Suspended Org", slug="susp-org")
-    org_other = Organization(name="Private Org", slug="priv-org")
-    db_session.add_all([user, other_user, org1, org2, org_susp, org_other])
+    system = Organization(name="TrackEdge CRM", slug="default", icon_url="data:image/png;base64,AAAA")
+    db_session.add_all([user, other_user, system])
     await db_session.commit()
 
-    # Zero active memberships initially (plus unrelated user membership)
+    # Suspended membership -> role is None, though system_icon_url is still present
     db_session.add(
         OrganizationMembership(
-            organization_id=org_other.id,
+            organization_id=system.id,
             user_id=other_user.id,
             role=OrgRole.ADMIN.value,
             status=MembershipStatus.ACTIVE.value,
         )
     )
-    db_session.add(
-        OrganizationMembership(
-            organization_id=org_susp.id,
-            user_id=user.id,
-            role=OrgRole.ADMIN.value,
-            status=MembershipStatus.SUSPENDED.value,
-        )
+    suspended_mem = OrganizationMembership(
+        organization_id=system.id,
+        user_id=user.id,
+        role=OrgRole.ADMIN.value,
+        status=MembershipStatus.SUSPENDED.value,
     )
+    db_session.add(suspended_mem)
     await db_session.commit()
 
     jwt_cookie = create_access_token(subject=str(user.id), token_version=user.token_version)
@@ -416,17 +416,12 @@ async def test_me_membership_discovery_zero_one_multiple_and_suspended(
         headers={"Cookie": f"{settings.AUTH_COOKIE_NAME}={jwt_cookie}"},
     )
     assert r0.status_code == 200
-    assert r0.json()["memberships"] == []
+    d0 = r0.json()
+    assert d0["role"] is None
+    assert d0["system_icon_url"] == "data:image/png;base64,AAAA"
 
-    # Add 1 active ADMIN membership
-    db_session.add(
-        OrganizationMembership(
-            organization_id=org1.id,
-            user_id=user.id,
-            role=OrgRole.ADMIN.value,
-            status=MembershipStatus.ACTIVE.value,
-        )
-    )
+    # Reactivate as ADMIN -> role is "ADMIN"
+    suspended_mem.status = MembershipStatus.ACTIVE.value
     await db_session.commit()
 
     r1 = await client.get(
@@ -434,25 +429,12 @@ async def test_me_membership_discovery_zero_one_multiple_and_suspended(
         headers={"Cookie": f"{settings.AUTH_COOKIE_NAME}={jwt_cookie}"},
     )
     assert r1.status_code == 200
-    m1 = r1.json()["memberships"]
-    assert len(m1) == 1
-    assert set(m1[0].keys()) == {"organization_id", "organization_name", "role", "is_active"}
-    assert m1[0] == {
-        "organization_id": str(org1.id),
-        "organization_name": "Alpha Academy",
-        "role": "ADMIN",
-        "is_active": True,
-    }
+    d1 = r1.json()
+    assert d1["role"] == "ADMIN"
+    assert d1["system_icon_url"] == "data:image/png;base64,AAAA"
 
-    # Add 2nd active MEMBER membership
-    db_session.add(
-        OrganizationMembership(
-            organization_id=org2.id,
-            user_id=user.id,
-            role=OrgRole.MEMBER.value,
-            status=MembershipStatus.ACTIVE.value,
-        )
-    )
+    # Demote to MEMBER -> role is "MEMBER"
+    suspended_mem.role = OrgRole.MEMBER.value
     await db_session.commit()
 
     r2 = await client.get(
@@ -460,9 +442,7 @@ async def test_me_membership_discovery_zero_one_multiple_and_suspended(
         headers={"Cookie": f"{settings.AUTH_COOKIE_NAME}={jwt_cookie}"},
     )
     assert r2.status_code == 200
-    m2 = r2.json()["memberships"]
-    assert [item["organization_name"] for item in m2] == ["Alpha Academy", "Beta Institute"]
-    assert [item["role"] for item in m2] == ["ADMIN", "MEMBER"]
+    assert r2.json()["role"] == "MEMBER"
 
 
 # ---------------------------------------------------------------------------

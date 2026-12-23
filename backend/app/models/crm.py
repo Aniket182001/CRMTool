@@ -1,4 +1,4 @@
-"""Database models for TrackEdge CRM."""
+"""Database models for TrackEdge ERP."""
 from datetime import datetime, timezone
 import enum
 import uuid
@@ -16,6 +16,7 @@ from sqlalchemy import (
     CheckConstraint,
     Index,
     JSON,
+    false,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -105,15 +106,23 @@ class LeadPaymentStatus(str, enum.Enum):
 
 
 class Organization(Base):
-    """Organization entity representing a customer or tenant."""
+    """Internal single-system configuration record for one TrackEdge ERP installation."""
     __tablename__ = "organizations"
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    singleton_key: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False, unique=True
+    )
+    icon_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("singleton_key = 1", name="ck_organizations_singleton_key"),
     )
 
     # Relationships
@@ -123,18 +132,6 @@ class Organization(Base):
     leads: Mapped[List["Lead"]] = relationship(
         "Lead", back_populates="organization", cascade="all, delete-orphan"
     )
-
-    @property
-    def payment_total_amount(self) -> Optional[float]:
-        """Computed total fee when paid or positive remaining amount has been recorded."""
-        if self.payment_paid_amount is not None:
-            return round(
-                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
-                2,
-            )
-        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
-            return round(float(self.payment_remaining_amount), 2)
-        return None
 
     def __repr__(self) -> str:
         return f"<Organization id={self.id} slug={self.slug}>"
@@ -147,10 +144,15 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    phone: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     token_version: Mapped[int] = mapped_column(
         Integer, default=1, server_default="1", nullable=False
+    )
+    notification_sound_muted: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -173,18 +175,12 @@ class User(Base):
     email_lists: Mapped[List["UserEmailList"]] = relationship(
         "UserEmailList", back_populates="user", cascade="all, delete-orphan"
     )
-
-    @property
-    def payment_total_amount(self) -> Optional[float]:
-        """Computed total fee when paid or positive remaining amount has been recorded."""
-        if self.payment_paid_amount is not None:
-            return round(
-                float(self.payment_paid_amount) + float(self.payment_remaining_amount or 0),
-                2,
-            )
-        if self.payment_remaining_amount is not None and float(self.payment_remaining_amount) > 0:
-            return round(float(self.payment_remaining_amount), 2)
-        return None
+    notifications: Mapped[List["UserNotification"]] = relationship(
+        "UserNotification",
+        back_populates="user",
+        foreign_keys="[UserNotification.user_id]",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email}>"
@@ -265,8 +261,10 @@ class Lead(Base):
     company_institute: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     course: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
     specialization: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    degree_field: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     role: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     service_type: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
+    service_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
     source_project: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     # Geographic / address details
@@ -276,7 +274,7 @@ class Lead(Base):
     postal_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    # CRM operational workflow state
+    # ERP operational workflow state
     status: Mapped[str] = mapped_column(String(50), default="New Leads", nullable=False, index=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     next_follow_up: Mapped[Optional[datetime]] = mapped_column(
@@ -524,6 +522,35 @@ class LeadService(Base):
         return f"<LeadService id={self.id} lead={self.lead_id} service={self.service_name}>"
 
 
+class Course(Base):
+    """Shared system-wide Training course catalogue."""
+    __tablename__ = "courses"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    created_by: Mapped[Optional["User"]] = relationship("User")
+
+    __table_args__ = (
+        CheckConstraint("length(trim(name)) > 0", name="ck_courses_name_nonempty"),
+        UniqueConstraint("organization_id", "normalized_name", name="uq_courses_org_normalized_name"),
+        Index("ix_courses_org_name", "organization_id", "name"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<Course id={self.id} name={self.name}>"
+
+
 class UserMessageTemplate(Base):
     """Per-user reusable message templates for WhatsApp and Email."""
     __tablename__ = "user_message_templates"
@@ -608,3 +635,49 @@ class UserEmailList(Base):
 
     def __repr__(self) -> str:
         return f"<UserEmailList id={self.id} user={self.user_id} name={self.name}>"
+
+
+class UserNotification(Base):
+    """Per-user notification log entry with deduplication support."""
+    __tablename__ = "user_notifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    actor_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    lead_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        GUID(), ForeignKey("leads.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    lead_code: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    is_read: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    dedupe_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    user: Mapped["User"] = relationship(
+        "User", foreign_keys=[user_id], back_populates="notifications"
+    )
+    actor: Mapped[Optional["User"]] = relationship("User", foreign_keys=[actor_id])
+    lead: Mapped[Optional["Lead"]] = relationship("Lead")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "dedupe_key", name="uq_user_notifications_user_dedupe"),
+        Index("ix_user_notifications_user_created", "user_id", "created_at", "id"),
+        Index("ix_user_notifications_user_unread", "user_id", "is_read"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<UserNotification id={self.id} user={self.user_id} type={self.event_type}>"

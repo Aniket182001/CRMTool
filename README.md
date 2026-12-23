@@ -1,6 +1,6 @@
-# TrackEdge - Multi-User CRM
+# TrackEdge - Multi-User ERP
 
-TrackEdge is a multi-user CRM system being developed for AIQM to manage prospective students, leads, follow-ups, and enrollments with strict multi-user authorization and tenant isolation.
+TrackEdge is a multi-user ERP system being developed for AIQM to manage prospective students, leads, follow-ups, and enrollments with strict multi-user authorization and tenant isolation.
 
 ---
 
@@ -177,8 +177,56 @@ Production deployments must follow a deliberate, step-by-step procedure to guara
 
 ---
 
+## Single-System Deployment Model & Cloning for Another Company
+
+Each TrackEdge ERP deployment serves **one ERP system for one customer**. There is no runtime organization switcher or multi-organization selector.
+
+To deploy an independent installation for another company:
+
+1. **Clone the repository** to a new directory or server.
+2. **Create a dedicated `.env`** from `.env.example` (development) or `.env.prod.example` (production) with:
+   - A unique `SECRET_KEY` (at least 32 characters; e.g., `python -c "import secrets; print(secrets.token_hex(32))"`).
+   - A dedicated database in `DATABASE_URL` (e.g., its own PostgreSQL database and role).
+   - Company-specific `CORS_ORIGINS`, `TRUSTED_HOSTS`, and `VITE_API_BASE_URL` (and cookie domain if needed).
+3. **Run database migrations:**
+   ```bash
+   cd backend
+   python -m alembic upgrade head
+   ```
+4. **Bootstrap the initial admin of the system** (uses a `TRACKEDGE_ADMIN_PASSWORD` env var or interactive prompt):
+   ```bash
+   cd backend
+   python scripts/bootstrap_admin.py --name "System Admin" --email "admin@company.com"
+   ```
+   Optional `--system-name "Company ERP"` and `--system-slug "company-erp"` flags customize the internal singleton system record (`--org-name` / `--org-slug` remain accepted aliases).
+5. **Build and start** the backend and frontend (`npm run build` in `frontend/`).
+
+---
+
+## Backing Up and Migrating an Existing Database
+
+Always take and verify a backup before running migrations against an existing database (never run migrations directly against a live database without a verified backup):
+
+```bash
+# PostgreSQL backup example
+pg_dump -U postgres -d trackedge_crm | gzip > trackedge_crm_backup_$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+gzip -t trackedge_crm_backup_*.sql.gz
+```
+
+Then apply the migration:
+
+```bash
+cd backend
+python -m alembic upgrade head
+```
+
+- **Single-organization databases:** Revision `c4d5e6f7a8b9` (`enforce_single_system_installation`) enforces at most one internal `organizations` row (`singleton_key = 1`) while preserving all existing users, roles, leads, ownership, `lead_access` grants, activities, comments, services, avatars, and the default system icon (`organizations.icon_url`).
+- **Multi-organization databases:** If `c4d5e6f7a8b9` detects more than one row in `organizations`, it **aborts safely before making any schema or data changes** and lists the detected organizations. You must decide whether to split each organization into its own separate database/deployment or consolidate into one organization before re-running `alembic upgrade head`.
+
+---
+
 ## Preservation of Reference Assets
 
 The files in `Draft/` are strictly preserved design references:
 * `Draft/Ages Edu ERP.pptx`: Visual workflows, screen designs, status counts, and operational patterns.
-* `Draft/ages_edu_erp (1).jsx`: Reference implementation of the 3-column CRM operational layout and student data model.
+* `Draft/ages_edu_erp (1).jsx`: Reference implementation of the 3-column ERP operational layout and student data model.

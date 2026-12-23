@@ -1,20 +1,26 @@
-export type OrgRole = 'ADMIN' | 'MEMBER'
+export type SystemRole = 'ADMIN' | 'MEMBER'
 export type MembershipStatus = 'ACTIVE' | 'SUSPENDED'
-
-export interface UserMembershipItem {
-  organization_id: string
-  organization_name: string
-  role: OrgRole
-  is_active: boolean
-}
 
 export interface UserMeResponse {
   id: string
   name: string
   email: string
+  phone: string | null
+  avatar_url: string | null
+  role: SystemRole | null
+  system_icon_url: string | null
   is_active: boolean
   created_at: string
-  memberships: UserMembershipItem[]
+}
+
+export interface UpdateMyProfilePayload {
+  name?: string
+  phone?: string | null
+  avatar_url?: string | null
+}
+
+export interface SystemIconResponse {
+  icon_url: string | null
 }
 
 export interface CsrfTokenResponse {
@@ -36,41 +42,43 @@ export interface LogoutResponse {
   message: string
 }
 
-export interface OrganizationMemberItem {
+export interface SystemMemberItem {
   user_id: string
   name: string
 }
 
-export interface OrganizationAdminUserItem {
+export interface SystemAdminUserItem {
   user_id: string
   name: string
   email: string
-  role: OrgRole
+  phone?: string | null
+  role: SystemRole
   membership_status: MembershipStatus
   is_active: boolean
   owned_leads_count: number
-  has_other_organizations: boolean
   created_at: string
 }
 
-export interface CreateOrgUserPayload {
+export interface CreateSystemUserPayload {
   name: string
   email: string
+  phone?: string | null
   password: string
-  role: OrgRole
+  role: SystemRole
 }
 
-export interface UpdateOrgUserPayload {
+export interface UpdateSystemUserPayload {
   name?: string
   email?: string
+  phone?: string | null
   password?: string
-  role?: OrgRole
+  role?: SystemRole
   membership_status?: MembershipStatus
   is_active?: boolean
 }
 
-export interface DeleteOrgUserResponse {
+export interface DeleteSystemUserResponse {
   deleted_user_id: string
-  action: 'deleted_user' | 'removed_from_organization'
+  action: 'deleted_user'
   reassigned_leads_count: number
 }

@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { listOrganizationMembers } from '../../api/auth'
 import { ApiError } from '../../api/client'
+import { listSystemMembers } from '../../api/auth'
 import { getDashboardMetrics } from '../../api/dashboard'
-import { listArchivedLeads, listLeads, listLeadServiceTypes } from '../../api/leads'
+import {
+  getLead,
+  listArchivedLeads,
+  listLeadCourses,
+  listLeads,
+  listLeadServiceTypes,
+  listLeadSources,
+} from '../../api/leads'
 import { useAuth } from '../../context/auth-context'
-import type { OrganizationMemberItem } from '../../types/auth'
+import type { SystemMemberItem } from '../../types/auth'
 import type { DashboardMetricsResponse } from '../../types/dashboard'
+import {
+  DEFAULT_DASHBOARD_FILTER_STATE,
+  type DashboardFilterState,
+} from '../../types/dashboard'
 import type {
   Lead,
   LeadSortField,
@@ -19,11 +30,15 @@ import { EmptyState } from '../common/EmptyState'
 import { ChevronLeftIcon, CloseIcon } from '../common/Icons'
 import { StatusBadge } from '../common/StatusBadge'
 import { AddLeadModal } from '../modals/AddLeadModal'
+import { BulkAddLeadsModal } from '../modals/BulkAddLeadsModal'
 import { BulkMessagingModal } from '../modals/BulkMessagingModal'
+import { ExportDataModal } from '../modals/ExportDataModal'
 import { ShareAccessModal } from '../modals/ShareAccessModal'
 import { TemplateManagerModal } from '../modals/TemplateManagerModal'
 import { TransferOwnerModal } from '../modals/TransferOwnerModal'
 import { AdminManagementPage } from '../pages/AdminManagementPage'
+import { DashboardPage } from '../pages/DashboardPage'
+import { EditProfilePage } from '../pages/EditProfilePage'
 import { ActivityConsolePane } from '../panes/ActivityConsolePane'
 import { ClientDetailsPane } from '../panes/ClientDetailsPane'
 import { LeadListPane } from '../panes/LeadListPane'
@@ -48,11 +63,9 @@ function getViewTitle(filter: NavFilter): string {
 }
 
 export function WorkspaceShell() {
-  const { user, activeOrg, requestSwitchOrganization } = useAuth()
-  const organizationId = activeOrg?.organization_id ?? ''
-  const isOrgAdmin = activeOrg?.role === 'ADMIN'
+  const { user } = useAuth()
+  const isSystemAdmin = user?.role === 'ADMIN'
   const currentUserId = user?.id ?? ''
-  const canSwitchOrg = (user?.memberships.length ?? 0) > 1
 
   const viewport = useViewportTier()
   const [isRailCollapsed, setIsRailCollapsed] = useState(false)
@@ -72,9 +85,9 @@ export function WorkspaceShell() {
   const [metricsNonce, setMetricsNonce] = useState(0)
   const [membersNonce, setMembersNonce] = useState(0)
   const [archivedCountNonce, setArchivedCountNonce] = useState(0)
+  const [notificationRefreshNonce, setNotificationRefreshNonce] = useState(0)
 
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null)
-  const [orgNotFound, setOrgNotFound] = useState(false)
 
   const [metricsState, setMetricsState] = useState<{
     key: string
@@ -88,7 +101,7 @@ export function WorkspaceShell() {
 
   const [membersState, setMembersState] = useState<{
     key: string
-    items: OrganizationMemberItem[]
+    items: SystemMemberItem[]
     error: string | null
   }>({
     key: '',
@@ -107,6 +120,8 @@ export function WorkspaceShell() {
   })
 
   const [serviceTypes, setServiceTypes] = useState<string[]>([])
+  const [courseSuggestions, setCourseSuggestions] = useState<string[]>([])
+  const [sourceSuggestions, setSourceSuggestions] = useState<string[]>([])
 
   const [leadsState, setLeadsState] = useState<{
     key: string
@@ -122,28 +137,34 @@ export function WorkspaceShell() {
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null)
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [isBulkAddModalOpen, setIsBulkAddModalOpen] = useState(false)
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false)
   const [isShareModalOpen, setIsShareModalOpen] = useState(false)
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false)
   const [isTemplateManagerOpen, setIsTemplateManagerOpen] = useState(false)
   const [isBulkMessagingOpen, setIsBulkMessagingOpen] = useState(false)
-  const [activePage, setActivePage] = useState<'crm' | 'admin'>('crm')
+  const [activePage, setActivePage] = useState<'crm' | 'dashboard' | 'admin' | 'profile'>('crm')
+  const [openedFromDashboard, setOpenedFromDashboard] = useState(false)
+  const [dashboardFilters, setDashboardFilters] = useState<DashboardFilterState>(
+    DEFAULT_DASHBOARD_FILTER_STATE,
+  )
   const [bulkInitialTemplateId, setBulkInitialTemplateId] = useState<string | undefined>(undefined)
 
-  const metricsQueryKey = `${organizationId}:${metricsNonce}`
-  const isMetricsLoading = Boolean(organizationId) && metricsState.key !== metricsQueryKey
+  const metricsQueryKey = `${currentUserId}:${metricsNonce}`
+  const isMetricsLoading = Boolean(currentUserId) && metricsState.key !== metricsQueryKey
   const metrics = metricsState.data
   const metricsError = metricsState.key === metricsQueryKey ? metricsState.error : null
 
-  const membersQueryKey = `${organizationId}:${membersNonce}`
+  const membersQueryKey = `${currentUserId}:${membersNonce}`
   const members = membersState.items
   const membersError = membersState.key === membersQueryKey ? membersState.error : null
 
-  const archivedCountQueryKey = `${organizationId}:${archivedCountNonce}`
+  const archivedCountQueryKey = `${currentUserId}:${archivedCountNonce}`
 
   const leadsQueryKey = useMemo(
     () =>
       JSON.stringify([
-        organizationId,
+        currentUserId,
         activeFilter,
         page,
         debouncedSearch,
@@ -153,7 +174,7 @@ export function WorkspaceShell() {
         leadsNonce,
       ]),
     [
-      organizationId,
+      currentUserId,
       activeFilter,
       page,
       debouncedSearch,
@@ -163,7 +184,7 @@ export function WorkspaceShell() {
       leadsNonce,
     ],
   )
-  const isLeadsLoading = Boolean(organizationId) && leadsState.key !== leadsQueryKey
+  const isLeadsLoading = Boolean(currentUserId) && leadsState.key !== leadsQueryKey
   const leads = leadsState.items
   const totalLeads = leadsState.total
   const leadsError = leadsState.key === leadsQueryKey ? leadsState.error : null
@@ -178,19 +199,16 @@ export function WorkspaceShell() {
 
   // Independent resource 1: Dashboard metrics
   useEffect(() => {
-    if (!organizationId) return
+    if (!currentUserId) return
     const controller = new AbortController()
 
-    getDashboardMetrics(organizationId, controller.signal)
+    getDashboardMetrics(controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
         setMetricsState({ key: metricsQueryKey, data: res, error: null })
       })
       .catch((err) => {
         if (controller.signal.aborted) return
-        if (err instanceof ApiError && err.status === 404) {
-          setOrgNotFound(true)
-        }
         setMetricsState({
           key: metricsQueryKey,
           data: null,
@@ -199,39 +217,36 @@ export function WorkspaceShell() {
       })
 
     return () => controller.abort()
-  }, [organizationId, metricsQueryKey])
+  }, [currentUserId, metricsQueryKey])
 
-  // Independent resource 2: Organization member directory
+  // Independent resource 2: System user directory
   useEffect(() => {
-    if (!organizationId) return
+    if (!currentUserId) return
     const controller = new AbortController()
 
-    listOrganizationMembers(organizationId, controller.signal)
+    listSystemMembers(controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return
         setMembersState({ key: membersQueryKey, items, error: null })
       })
       .catch((err) => {
         if (controller.signal.aborted) return
-        if (err instanceof ApiError && err.status === 404) {
-          setOrgNotFound(true)
-        }
         setMembersState((prev) => ({
           key: membersQueryKey,
           items: prev.items,
-          error: getErrorMessage(err, 'Unable to load organization members.'),
+          error: getErrorMessage(err, 'Unable to load system members.'),
         }))
       })
 
     return () => controller.abort()
-  }, [organizationId, membersQueryKey])
+  }, [currentUserId, membersQueryKey])
 
   // Independent resource 3: Archived lead count
   useEffect(() => {
-    if (!organizationId) return
+    if (!currentUserId) return
     const controller = new AbortController()
 
-    listArchivedLeads(organizationId, { page: 1, page_size: 1 }, controller.signal)
+    listArchivedLeads({ page: 1, page_size: 1 }, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
         setArchivedCountState({ key: archivedCountQueryKey, count: res.total, error: null })
@@ -246,14 +261,14 @@ export function WorkspaceShell() {
       })
 
     return () => controller.abort()
-  }, [organizationId, archivedCountQueryKey])
+  }, [currentUserId, archivedCountQueryKey])
 
-  // Independent resource 4: Existing service type suggestions for the org
+  // Independent resource 4: Existing service type suggestions for the system
   useEffect(() => {
-    if (!organizationId) return
+    if (!currentUserId) return
     const controller = new AbortController()
 
-    listLeadServiceTypes(organizationId, controller.signal)
+    listLeadServiceTypes(controller.signal)
       .then((items) => {
         if (controller.signal.aborted) return
         setServiceTypes(items)
@@ -262,18 +277,35 @@ export function WorkspaceShell() {
         // Non-blocking suggestion list; fail silently so manual entry remains unhindered
       })
 
+    listLeadCourses(controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted) return
+        setCourseSuggestions(items)
+      })
+      .catch(() => {
+        // Non-blocking suggestion list; fail silently so manual entry remains unhindered
+      })
+
+    listLeadSources(controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted) return
+        setSourceSuggestions(items)
+      })
+      .catch(() => {
+        // Non-blocking suggestion list; fail silently so manual entry remains unhindered
+      })
+
     return () => controller.abort()
-  }, [organizationId, leadsNonce])
+  }, [currentUserId, leadsNonce])
 
   // Lead list query
   useEffect(() => {
-    if (!organizationId) return
+    if (!currentUserId) return
     const controller = new AbortController()
 
     const request =
       activeFilter.type === 'archived'
         ? listArchivedLeads(
-            organizationId,
             {
               page,
               page_size: PAGE_SIZE,
@@ -285,7 +317,6 @@ export function WorkspaceShell() {
             controller.signal,
           )
         : listLeads(
-            organizationId,
             {
               page,
               page_size: PAGE_SIZE,
@@ -307,7 +338,6 @@ export function WorkspaceShell() {
     request
       .then((res) => {
         if (controller.signal.aborted) return
-        setOrgNotFound(false)
         setLeadsState({
           key: leadsQueryKey,
           items: res.items,
@@ -329,9 +359,6 @@ export function WorkspaceShell() {
       })
       .catch((err) => {
         if (controller.signal.aborted) return
-        if (err instanceof ApiError && err.status === 404) {
-          setOrgNotFound(true)
-        }
         setLeadsState((prev) => ({
           key: leadsQueryKey,
           items: prev.items,
@@ -342,7 +369,7 @@ export function WorkspaceShell() {
 
     return () => controller.abort()
   }, [
-    organizationId,
+    currentUserId,
     activeFilter,
     page,
     debouncedSearch,
@@ -418,8 +445,17 @@ export function WorkspaceShell() {
     }
   }
 
+  const handleCourseAdded = useCallback((createdName: string) => {
+    setCourseSuggestions((prev) => {
+      const targetKey = createdName.trim().replace(/\s+/g, ' ').toLowerCase()
+      if (prev.some((item) => item.trim().replace(/\s+/g, ' ').toLowerCase() === targetKey)) {
+        return prev
+      }
+      return [...prev, createdName].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    })
+  }, [])
+
   function handleRetryAll() {
-    setOrgNotFound(false)
     setLeadsNonce((n) => n + 1)
     setMetricsNonce((n) => n + 1)
     setMembersNonce((n) => n + 1)
@@ -459,6 +495,7 @@ export function WorkspaceShell() {
     }
     setLeadsNonce((n) => n + 1)
     setMetricsNonce((n) => n + 1)
+    setNotificationRefreshNonce((n) => n + 1)
   }
 
   function handleLeadUpdated(updated: Lead) {
@@ -468,6 +505,7 @@ export function WorkspaceShell() {
     }))
     setLeadsNonce((n) => n + 1)
     setMetricsNonce((n) => n + 1)
+    setNotificationRefreshNonce((n) => n + 1)
   }
 
   function handleLeadArchivedOrRestored(updated: Lead, action: 'archive' | 'restore') {
@@ -502,7 +540,7 @@ export function WorkspaceShell() {
   }
 
   function handleOwnershipTransferred(updated: Lead) {
-    const callerStillOwnsOrAdmin = isOrgAdmin || updated.owner_id === currentUserId
+    const callerStillOwnsOrAdmin = isSystemAdmin || updated.owner_id === currentUserId
     if (callerStillOwnsOrAdmin) {
       setLeadsState((prev) => ({
         ...prev,
@@ -513,7 +551,35 @@ export function WorkspaceShell() {
     }
     setLeadsNonce((n) => n + 1)
     setMetricsNonce((n) => n + 1)
+    setNotificationRefreshNonce((n) => n + 1)
   }
+
+  const handleSelectNotificationLead = useCallback(
+    async (leadId: string) => {
+      setActivePage('crm')
+      try {
+        const lead = await getLead(leadId)
+        const lookupToken = lead.lead_code ?? lead.id
+        setActiveFilter(lead.archived_at ? { type: 'archived' } : { type: 'all' })
+        setOwnerIdFilter('')
+        setSearchInput(lookupToken)
+        setDebouncedSearch(lookupToken)
+        setPage(1)
+        setSelectedLeadId(lead.id)
+        if (viewport === 'mobile') {
+          setMobileView('detail')
+          setMobileTab('activity')
+        }
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          handleLeadNotFound(leadId)
+          return
+        }
+        setWorkspaceNotice(getErrorMessage(err, 'Unable to open lead from notification.'))
+      }
+    },
+    [handleLeadNotFound, viewport],
+  )
 
   const selectedOwnerName = selectedLead
     ? memberNameById[selectedLead.owner_id] ??
@@ -524,6 +590,31 @@ export function WorkspaceShell() {
       ? `${selectedLead.first_name} ${selectedLead.last_name}`
       : selectedLead.first_name
     : ''
+
+  const handleNavigateToLeadsFromDashboard = useCallback(
+    (filter?: NavFilter, ownerId?: string) => {
+      if (filter) {
+        setActiveFilter(filter)
+      }
+      if (ownerId !== undefined) {
+        setOwnerIdFilter(ownerId)
+      }
+      setPage(1)
+      setMobileView('list')
+      setOpenedFromDashboard(true)
+      setActivePage('crm')
+    },
+    [],
+  )
+
+  const handleOpenLeadFromDashboard = useCallback(
+    async (leadId: string) => {
+      setOpenedFromDashboard(true)
+      setActivePage('crm')
+      await handleSelectNotificationLead(leadId)
+    },
+    [handleSelectNotificationLead],
+  )
 
   const showSidebarRail = viewport === 'xl' || (viewport === 'lg' && !isRailCollapsed)
   const showStripRail = viewport === 'md' || viewport === 'mobile'
@@ -552,8 +643,19 @@ export function WorkspaceShell() {
           setActivePage('crm')
           handleSelectUniversalLead(item)
         }}
-        onOpenAdminManagement={isOrgAdmin ? () => setActivePage('admin') : undefined}
-        isAdminPageActive={isOrgAdmin && activePage === 'admin'}
+        onSelectNotificationLead={handleSelectNotificationLead}
+        notificationRefreshNonce={notificationRefreshNonce}
+        onOpenAdminManagement={isSystemAdmin ? () => setActivePage('admin') : undefined}
+        isAdminPageActive={isSystemAdmin && activePage === 'admin'}
+        onOpenBulkAddLeads={isSystemAdmin ? () => setIsBulkAddModalOpen(true) : undefined}
+        onOpenExportData={isSystemAdmin ? () => setIsExportModalOpen(true) : undefined}
+        onOpenEditProfile={() => setActivePage('profile')}
+        isProfilePageActive={activePage === 'profile'}
+        activePrimaryView={activePage === 'dashboard' ? 'dashboard' : 'leads'}
+        onSelectPrimaryView={(view) => {
+          setOpenedFromDashboard(false)
+          setActivePage(view === 'dashboard' ? 'dashboard' : 'crm')
+        }}
         onOpenTemplates={() => setIsTemplateManagerOpen(true)}
         onOpenBulkMessaging={() => {
           setBulkInitialTemplateId(undefined)
@@ -563,33 +665,6 @@ export function WorkspaceShell() {
         isRailCollapsed={isRailCollapsed}
         onToggleRail={() => setIsRailCollapsed((prev) => !prev)}
       />
-
-      {orgNotFound && (
-        <div
-          role="alert"
-          className="px-4 py-2.5 border-b bg-[#FEF2F2] border-[#FECACA] text-[12.5px] text-[#991B1B] flex flex-wrap items-center justify-between gap-2 shrink-0"
-        >
-          <span>This organization is no longer accessible or was not found.</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleRetryAll}
-              className="font-semibold underline cursor-pointer"
-            >
-              Retry
-            </button>
-            {canSwitchOrg && (
-              <button
-                type="button"
-                onClick={requestSwitchOrganization}
-                className="rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#991B1B] cursor-pointer"
-              >
-                Switch organization
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {workspaceNotice && (
         <div
@@ -609,10 +684,39 @@ export function WorkspaceShell() {
         </div>
       )}
 
-      {isOrgAdmin && activePage === 'admin' ? (
+      {activePage === 'crm' && openedFromDashboard && (
+        <div className="te-dash-muted px-4 py-1.5 border-b text-[12px] flex items-center justify-between gap-2 shrink-0">
+          <span>Viewing leads opened from Dashboard filters.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenedFromDashboard(false)
+              setActivePage('dashboard')
+            }}
+            className="te-btn te-dash-input rounded-md border px-2.5 py-0.5 text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <ChevronLeftIcon className="h-3.5 w-3.5" />
+            <span>Back to Dashboard</span>
+          </button>
+        </div>
+      )}
+
+      {activePage === 'profile' ? (
+        <EditProfilePage
+          key={currentUserId}
+          onBackToWorkspace={() => setActivePage('crm')}
+          onOpenAdminManagement={isSystemAdmin ? () => setActivePage('admin') : undefined}
+        />
+      ) : activePage === 'dashboard' ? (
+        <DashboardPage
+          isSystemAdmin={isSystemAdmin}
+          filters={dashboardFilters}
+          onChangeFilters={setDashboardFilters}
+          onNavigateToLeads={handleNavigateToLeadsFromDashboard}
+          onOpenLeadFromDashboard={handleOpenLeadFromDashboard}
+        />
+      ) : isSystemAdmin && activePage === 'admin' ? (
         <AdminManagementPage
-          organizationId={organizationId}
-          organizationName={activeOrg?.organization_name ?? 'Organization'}
           currentUserId={currentUserId}
           onBackToWorkspace={() => setActivePage('crm')}
           onUsersChanged={() => {
@@ -692,7 +796,6 @@ export function WorkspaceShell() {
               {mobileTab === 'activity' ? (
                 <ActivityConsolePane
                   key={selectedLead.id}
-                  organizationId={organizationId}
                   lead={selectedLead}
                   ownerName={selectedOwnerName}
                   serviceTypeSuggestions={serviceTypes}
@@ -704,12 +807,13 @@ export function WorkspaceShell() {
               ) : (
                 <ClientDetailsPane
                   variant="panel"
-                  organizationId={organizationId}
                   lead={selectedLead}
                   memberNameById={memberNameById}
                   membersError={membersError}
                   onRetryMembers={() => setMembersNonce((n) => n + 1)}
-                  serviceTypeSuggestions={serviceTypes}
+                  courseSuggestions={courseSuggestions}
+                  sourceSuggestions={sourceSuggestions}
+                  onCourseAdded={handleCourseAdded}
                   onLeadUpdated={handleLeadUpdated}
                   onLeadArchivedOrRestored={handleLeadArchivedOrRestored}
                   onLeadNotFound={handleLeadNotFound}
@@ -792,7 +896,6 @@ export function WorkspaceShell() {
           {selectedLead ? (
             <ActivityConsolePane
               key={selectedLead.id}
-              organizationId={organizationId}
               lead={selectedLead}
               ownerName={selectedOwnerName}
               serviceTypeSuggestions={serviceTypes}
@@ -818,12 +921,13 @@ export function WorkspaceShell() {
           {(viewport === 'xl' || viewport === 'lg') && (
             <ClientDetailsPane
               variant="sidebar"
-              organizationId={organizationId}
               lead={selectedLead}
               memberNameById={memberNameById}
               membersError={membersError}
               onRetryMembers={() => setMembersNonce((n) => n + 1)}
-              serviceTypeSuggestions={serviceTypes}
+              courseSuggestions={courseSuggestions}
+              sourceSuggestions={sourceSuggestions}
+              onCourseAdded={handleCourseAdded}
               onLeadUpdated={handleLeadUpdated}
               onLeadArchivedOrRestored={handleLeadArchivedOrRestored}
               onLeadNotFound={handleLeadNotFound}
@@ -843,12 +947,13 @@ export function WorkspaceShell() {
           <ClientDetailsPane
             variant="drawer"
             onCloseDrawer={() => setIsDetailsDrawerOpen(false)}
-            organizationId={organizationId}
             lead={selectedLead}
             memberNameById={memberNameById}
             membersError={membersError}
             onRetryMembers={() => setMembersNonce((n) => n + 1)}
-            serviceTypeSuggestions={serviceTypes}
+            courseSuggestions={courseSuggestions}
+            sourceSuggestions={sourceSuggestions}
+            onCourseAdded={handleCourseAdded}
             onLeadUpdated={handleLeadUpdated}
             onLeadArchivedOrRestored={handleLeadArchivedOrRestored}
             onLeadNotFound={handleLeadNotFound}
@@ -866,20 +971,20 @@ export function WorkspaceShell() {
 
       <AddLeadModal
         open={isAddModalOpen}
-        organizationId={organizationId}
-        isOrgAdmin={isOrgAdmin}
+        isSystemAdmin={isSystemAdmin}
         currentUserId={currentUserId}
         members={members}
         membersError={membersError}
         onRetryMembers={() => setMembersNonce((n) => n + 1)}
-        serviceTypeSuggestions={serviceTypes}
+        courseSuggestions={courseSuggestions}
+        sourceSuggestions={sourceSuggestions}
+        onCourseAdded={handleCourseAdded}
         onClose={() => setIsAddModalOpen(false)}
         onCreated={handleLeadCreated}
       />
 
       <ShareAccessModal
         open={isShareModalOpen}
-        organizationId={organizationId}
         lead={selectedLead}
         members={members}
         membersError={membersError}
@@ -890,7 +995,6 @@ export function WorkspaceShell() {
 
       <TransferOwnerModal
         open={isTransferModalOpen}
-        organizationId={organizationId}
         lead={selectedLead}
         currentOwnerName={selectedOwnerName}
         members={members}
@@ -916,6 +1020,28 @@ export function WorkspaceShell() {
         initialTemplateId={bulkInitialTemplateId}
         onClose={() => setIsBulkMessagingOpen(false)}
       />
+
+      {isSystemAdmin && (
+        <BulkAddLeadsModal
+          open={isBulkAddModalOpen}
+          currentUserId={currentUserId}
+          onClose={() => setIsBulkAddModalOpen(false)}
+          onImported={() => {
+            setActivePage('crm')
+            setLeadsNonce((n) => n + 1)
+            setMetricsNonce((n) => n + 1)
+            setArchivedCountNonce((n) => n + 1)
+            setNotificationRefreshNonce((n) => n + 1)
+          }}
+        />
+      )}
+
+      {isSystemAdmin && (
+        <ExportDataModal
+          open={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+        />
+      )}
         </>
       )}
     </div>

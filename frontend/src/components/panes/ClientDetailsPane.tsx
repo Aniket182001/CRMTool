@@ -1,8 +1,9 @@
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { ApiError } from '../../api/client'
-import { archiveLead, restoreLead, updateLead } from '../../api/leads'
+import { addCourseToCatalog, archiveLead, restoreLead, updateLead } from '../../api/leads'
 import {
   LEAD_OCCUPATIONS,
+  LEAD_SERVICE_TYPES,
   type Lead,
   type LeadOccupation,
   type LeadUpdate,
@@ -11,7 +12,10 @@ import type { TemplateChannel } from '../../types/template'
 import { formatDisplayDateTime, isFollowUpOverdue } from '../../utils/datetime'
 import {
   buildLeadUpdateDiff,
+  findMatchingCatalogCourse,
   getCompanyFieldLabel,
+  getLeadDegreeFieldDisplay,
+  isLegacyServiceType,
   isStudentOccupation,
   isWorkOccupation,
 } from '../../utils/diff'
@@ -29,18 +33,20 @@ import {
   TransferIcon,
   WhatsAppIcon,
 } from '../common/Icons'
-import { ServiceTypeInput } from '../common/ServiceTypeInput'
+import { LeadSourceInput } from '../common/LeadSourceInput'
+import { SearchableCourseInput } from '../common/SearchableCourseInput'
 import { PermissionBadge } from '../common/StatusBadge'
 import { MessageComposerModal, type MessageSentInfo } from '../modals/MessageComposerModal'
 import { type PaymentConfirmPayload, PaymentTrackingModal } from '../modals/PaymentTrackingModal'
 
 interface ClientDetailsPaneProps {
-  organizationId: string
   lead: Lead | null
   memberNameById: Record<string, string>
   membersError?: string | null
   onRetryMembers?: () => void
-  serviceTypeSuggestions?: string[]
+  courseSuggestions?: string[]
+  sourceSuggestions?: string[]
+  onCourseAdded?: (createdName: string) => void
   onLeadUpdated: (updated: Lead) => void
   onLeadArchivedOrRestored: (updated: Lead, action: 'archive' | 'restore') => void
   onLeadNotFound?: (leadId: string) => void
@@ -103,11 +109,12 @@ interface EditDraft {
   phone_1: string
   phone_2: string
   occupation: LeadOccupation | ''
+  degree_field: string
   course: string
-  specialization: string
   company_institute: string
   role: string
   service_type: string
+  service_name: string
   source_project: string
   city: string
   state: string
@@ -125,11 +132,15 @@ function toEditDraft(lead: Lead): EditDraft {
     phone_1: lead.phone_1,
     phone_2: lead.phone_2 ?? '',
     occupation: lead.occupation ?? '',
-    course: lead.course ?? '',
-    specialization: lead.specialization ?? '',
+    degree_field: getLeadDegreeFieldDisplay(lead),
+    course:
+      lead.service_type === 'Training' || isLegacyServiceType(lead.service_type)
+        ? (lead.course ?? '')
+        : '',
     company_institute: lead.company_institute ?? '',
     role: lead.role ?? '',
     service_type: lead.service_type ?? '',
+    service_name: lead.service_name ?? '',
     source_project: lead.source_project ?? '',
     city: lead.city ?? '',
     state: lead.state ?? '',
@@ -172,7 +183,7 @@ function EditField({
         </label>
         {locked && (
           <span
-            title={hint ?? 'Only organization admins can modify phone numbers'}
+            title={hint ?? 'Only admins of the system can modify phone numbers'}
             className="inline-flex items-center gap-1 text-[10.5px] text-[#6B7280]"
           >
             <LockIcon className="h-3 w-3" />
@@ -196,18 +207,20 @@ function EditField({
 }
 
 function LeadEditForm({
-  organizationId,
   lead,
   isAdmin,
-  serviceTypeSuggestions,
+  courseSuggestions,
+  sourceSuggestions,
+  onCourseAdded,
   onCancel,
   onSaved,
   onLeadNotFound,
 }: {
-  organizationId: string
   lead: Lead
   isAdmin: boolean
-  serviceTypeSuggestions: string[]
+  courseSuggestions: string[]
+  sourceSuggestions: string[]
+  onCourseAdded?: (createdName: string) => void
   onCancel: () => void
   onSaved: (updated: Lead) => void
   onLeadNotFound?: (leadId: string) => void
@@ -216,11 +229,16 @@ function LeadEditForm({
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const hasLegacyService = isLegacyServiceType(lead.service_type)
   const showStudentFields =
     isStudentOccupation(draft.occupation) ||
-    (!draft.occupation &&
-      Boolean(draft.course.trim() || draft.specialization.trim() || draft.company_institute.trim()))
+    (!draft.occupation && Boolean(draft.degree_field.trim() || draft.company_institute.trim()))
   const showWorkFields = isWorkOccupation(draft.occupation)
+  const preserveExistingCourse =
+    Boolean(lead.course?.trim()) &&
+    (draft.service_type === lead.service_type || isLegacyServiceType(draft.service_type))
+  const showCourseForTraining = draft.service_type === 'Training'
+  const showServiceNameForCorporate = draft.service_type === 'Corporate'
 
   function updateField<K extends keyof EditDraft>(key: K, value: EditDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -241,12 +259,28 @@ function LeadEditForm({
       return
     }
 
+    let resolvedCourse =
+      showCourseForTraining || preserveExistingCourse ? draft.course : ''
+    if (showCourseForTraining && resolvedCourse.trim() !== '') {
+      const matched = findMatchingCatalogCourse(resolvedCourse, courseSuggestions, lead.course)
+      if (matched) {
+        resolvedCourse = matched
+      } else if (!isAdmin) {
+        setError('Please select an existing course from the Course Name list. Only admins can add new courses.')
+        return
+      }
+    }
+
     const normalizedDraft: EditDraft = {
       ...draft,
-      course: showStudentFields ? draft.course : '',
-      specialization: showStudentFields ? draft.specialization : '',
+      course:
+        showCourseForTraining || preserveExistingCourse
+          ? resolvedCourse
+          : (lead.course ?? ''),
+      degree_field: showStudentFields ? draft.degree_field : '',
       company_institute: showStudentFields || showWorkFields ? draft.company_institute : '',
       role: showWorkFields ? draft.role : '',
+      service_name: showServiceNameForCorporate ? draft.service_name : '',
     }
 
     const payload: LeadUpdate = buildLeadUpdateDiff(lead, normalizedDraft, isAdmin)
@@ -257,7 +291,15 @@ function LeadEditForm({
 
     setIsSaving(true)
     try {
-      const updated = await updateLead(organizationId, lead.id, payload)
+      if (showCourseForTraining && payload.course && isAdmin) {
+        const matched = findMatchingCatalogCourse(payload.course, courseSuggestions, lead.course)
+        if (!matched) {
+          const added = await addCourseToCatalog(payload.course.replace(/\s+/g, ' '))
+          payload.course = added.name
+          onCourseAdded?.(added.name)
+        }
+      }
+      const updated = await updateLead(lead.id, payload)
       onSaved(updated)
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -330,7 +372,7 @@ function LeadEditForm({
             onChange={(v) => updateField('phone_1', v)}
             disabled={isSaving || !isAdmin}
             locked={!isAdmin}
-            hint="Only organization admins can modify phone numbers"
+            hint="Only admins of the system can modify phone numbers"
           />
           <EditField
             id="edit-phone-2"
@@ -341,7 +383,7 @@ function LeadEditForm({
             onChange={(v) => updateField('phone_2', v)}
             disabled={isSaving || !isAdmin}
             locked={!isAdmin}
-            hint="Only organization admins can modify phone numbers"
+            hint="Only admins of the system can modify phone numbers"
           />
         </div>
 
@@ -371,19 +413,11 @@ function LeadEditForm({
           {showStudentFields && (
             <>
               <EditField
-                id="edit-course"
-                name="course"
-                label="Course"
-                value={draft.course}
-                onChange={(v) => updateField('course', v)}
-                disabled={isSaving}
-              />
-              <EditField
-                id="edit-specialization"
-                name="specialization"
-                label="Specializations"
-                value={draft.specialization}
-                onChange={(v) => updateField('specialization', v)}
+                id="edit-degree-field"
+                name="degree_field"
+                label="Degree and Field of Study"
+                value={draft.degree_field}
+                onChange={(v) => updateField('degree_field', v)}
                 disabled={isSaving}
               />
               <EditField
@@ -422,25 +456,86 @@ function LeadEditForm({
             <label htmlFor="edit-service-type" className="text-[11.5px] font-medium text-[#4B5563]">
               Service Type
             </label>
-            <ServiceTypeInput
+            <select
               id="edit-service-type"
+              name="service_type"
               value={draft.service_type}
-              onChange={(v) => updateField('service_type', v)}
-              suggestions={serviceTypeSuggestions}
+              onChange={(e) => updateField('service_type', e.target.value)}
               disabled={isSaving}
-              placeholder="Type or select service name"
+              className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
+            >
+              <option value="">Select service type</option>
+              {LEAD_SERVICE_TYPES.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+              {hasLegacyService && lead.service_type && (
+                <option value={lead.service_type}>
+                  {lead.service_type} (legacy)
+                </option>
+              )}
+            </select>
+          </div>
+
+          {showCourseForTraining && (
+            <div className="space-y-1">
+              <label htmlFor="edit-training-course" className="text-[11.5px] font-medium text-[#4B5563]">
+                Course Name
+              </label>
+              <SearchableCourseInput
+                id="edit-training-course"
+                name="course"
+                value={draft.course}
+                onChange={(v) => updateField('course', v)}
+                courses={courseSuggestions}
+                preservedCourse={lead.course}
+                canAddCourse={isAdmin}
+                onCourseAdded={onCourseAdded}
+                disabled={isSaving}
+                placeholder="Search or select course name"
+                inputClassName="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
+              />
+            </div>
+          )}
+
+          {showServiceNameForCorporate && (
+            <EditField
+              id="edit-service-name"
+              name="service_name"
+              label="Service Name"
+              value={draft.service_name}
+              onChange={(v) => updateField('service_name', v)}
+              disabled={isSaving}
+            />
+          )}
+
+          {!showStudentFields && !showCourseForTraining && draft.course.trim() !== '' && (
+            <EditField
+              id="edit-preserved-course"
+              name="course"
+              label="Course Name"
+              value={draft.course}
+              onChange={(v) => updateField('course', v)}
+              disabled={isSaving}
+            />
+          )}
+
+          <div className="space-y-1">
+            <label htmlFor="edit-source" className="text-[11.5px] font-medium text-[#4B5563]">
+              Source
+            </label>
+            <LeadSourceInput
+              id="edit-source"
+              name="source_project"
+              value={draft.source_project}
+              onChange={(v) => updateField('source_project', v)}
+              suggestions={sourceSuggestions}
+              disabled={isSaving}
+              placeholder="Select or enter lead source"
               inputClassName="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
             />
           </div>
-
-          <EditField
-            id="edit-source"
-            name="source_project"
-            label="Source"
-            value={draft.source_project}
-            onChange={(v) => updateField('source_project', v)}
-            disabled={isSaving}
-          />
         </div>
 
         <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
@@ -534,12 +629,13 @@ function LeadEditForm({
 }
 
 export function ClientDetailsPane({
-  organizationId,
   lead,
   memberNameById,
   membersError,
   onRetryMembers,
-  serviceTypeSuggestions = [],
+  courseSuggestions = [],
+  sourceSuggestions = [],
+  onCourseAdded,
   onLeadUpdated,
   onLeadArchivedOrRestored,
   onLeadNotFound,
@@ -595,7 +691,7 @@ export function ClientDetailsPane({
 
   const phoneLockBadge = !isAdmin ? (
     <span
-      title="Only organization admins can modify phone numbers"
+      title="Only admins of the system can modify phone numbers"
       className="inline-flex items-center text-[#6B7280]"
     >
       <LockIcon className="h-3 w-3 shrink-0" />
@@ -630,8 +726,8 @@ export function ClientDetailsPane({
     try {
       const updated =
         action === 'archive'
-          ? await archiveLead(organizationId, lead.id)
-          : await restoreLead(organizationId, lead.id)
+          ? await archiveLead(lead.id)
+          : await restoreLead(lead.id)
       setConfirmArchiveKey(null)
       onLeadArchivedOrRestored(updated, action)
     } catch (err) {
@@ -654,7 +750,7 @@ export function ClientDetailsPane({
     setPaymentModalError(null)
     setIsPaymentSaving(true)
     try {
-      const updated = await updateLead(organizationId, lead.id, payload)
+      const updated = await updateLead(lead.id, payload)
       setIsPaymentModalOpen(false)
       onLeadUpdated(updated)
     } catch (err) {
@@ -727,10 +823,11 @@ export function ClientDetailsPane({
       {isEditing ? (
         <LeadEditForm
           key={leadStateKey}
-          organizationId={organizationId}
           lead={lead}
           isAdmin={isAdmin}
-          serviceTypeSuggestions={serviceTypeSuggestions}
+          courseSuggestions={courseSuggestions}
+          sourceSuggestions={sourceSuggestions}
+          onCourseAdded={onCourseAdded}
           onCancel={() => setEditingLeadKey(null)}
           onSaved={(updated) => {
             setEditingLeadKey(null)
@@ -893,8 +990,7 @@ export function ClientDetailsPane({
               <DetailRow label="Occupation" value={lead.occupation} />
               {isStudentOccupation(lead.occupation) && (
                 <>
-                  <DetailRow label="Course" value={lead.course} />
-                  <DetailRow label="Specializations" value={lead.specialization} />
+                  <DetailRow label="Degree & Field" value={getLeadDegreeFieldDisplay(lead)} />
                   <DetailRow label="Univ/Inst" value={lead.company_institute} />
                 </>
               )}
@@ -905,18 +1001,32 @@ export function ClientDetailsPane({
                     value={lead.company_institute}
                   />
                   <DetailRow label="Role" value={lead.role} />
+                  {getLeadDegreeFieldDisplay(lead) && (
+                    <DetailRow label="Degree & Field" value={getLeadDegreeFieldDisplay(lead)} />
+                  )}
                 </>
               )}
-              {!lead.occupation &&
-                (lead.course || lead.specialization || lead.company_institute || lead.role) && (
+              {!isStudentOccupation(lead.occupation) &&
+                !isWorkOccupation(lead.occupation) &&
+                (getLeadDegreeFieldDisplay(lead) || lead.company_institute || lead.role) && (
                   <>
-                    <DetailRow label="Course" value={lead.course} />
-                    <DetailRow label="Specializations" value={lead.specialization} />
-                    <DetailRow label="Univ/Inst" value={lead.company_institute} />
+                    {getLeadDegreeFieldDisplay(lead) && (
+                      <DetailRow label="Degree & Field" value={getLeadDegreeFieldDisplay(lead)} />
+                    )}
+                    {lead.company_institute && (
+                      <DetailRow label="Univ/Inst" value={lead.company_institute} />
+                    )}
                     {lead.role && <DetailRow label="Role" value={lead.role} />}
                   </>
                 )}
               <DetailRow label="Service Type" value={lead.service_type} />
+              {(lead.service_type === 'Corporate' || Boolean(lead.service_name)) && (
+                <DetailRow label="Service Name" value={lead.service_name} />
+              )}
+              {(lead.service_type === 'Training' ||
+                (Boolean(lead.course) && !getLeadDegreeFieldDisplay(lead))) && (
+                <DetailRow label="Course Name" value={lead.course} />
+              )}
               <DetailRow label="Source" value={lead.source_project} />
             </dl>
           </section>

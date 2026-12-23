@@ -263,7 +263,7 @@ export function LoginScreen() {
 
         <div className="flex items-center justify-between text-[12px] pt-4" style={{ color: 'var(--te-ink-muted)' }}>
           <span>© 2026 TrackEdge</span>
-          <span>Role-scoped CRM session</span>
+          <span>Role-scoped ERP session</span>
         </div>
       </main>
     </div>

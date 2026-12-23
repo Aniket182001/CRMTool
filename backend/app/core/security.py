@@ -1,7 +1,10 @@
 """Password hashing, JWT token, and signed CSRF utilities for TrackEdge authentication."""
+import base64
+import binascii
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -226,3 +229,56 @@ def validate_request_origin(
         return extracted in trusted_origins
 
     return False
+
+
+_IMAGE_DATA_URL_RE = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$",
+    re.IGNORECASE,
+)
+_MAX_IMAGE_BYTES = 512 * 1024  # 512 KB decoded limit
+
+
+def validate_image_data_url(value: Optional[str]) -> Optional[str]:
+    """Validate and canonicalize a raster image base64 data URL (PNG, JPEG, WebP, GIF).
+
+    Explicitly rejects SVG and non-data URLs to avoid script injection or SSRF vectors.
+    """
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+
+    match = _IMAGE_DATA_URL_RE.fullmatch(cleaned)
+    if not match:
+        raise ValueError(
+            "Image must be a valid base64 PNG, JPEG, WebP, or GIF data URL."
+        )
+
+    raw_subtype = match.group(1).lower()
+    mime_subtype = "jpeg" if raw_subtype == "jpg" else raw_subtype
+    b64_data = match.group(2)
+
+    try:
+        decoded = base64.b64decode(b64_data, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Image data URL contains invalid base64 content.") from exc
+
+    if not decoded or len(decoded) > _MAX_IMAGE_BYTES:
+        raise ValueError("Image size must be between 1 byte and 512 KB.")
+
+    if mime_subtype == "png" and not decoded.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("PNG header does not match image payload.")
+    if mime_subtype == "jpeg" and not decoded.startswith(b"\xff\xd8\xff"):
+        raise ValueError("JPEG header does not match image payload.")
+    if mime_subtype == "gif" and not (
+        decoded.startswith(b"GIF87a") or decoded.startswith(b"GIF89a")
+    ):
+        raise ValueError("GIF header does not match image payload.")
+    if mime_subtype == "webp" and not (
+        len(decoded) >= 12 and decoded[:4] == b"RIFF" and decoded[8:12] == b"WEBP"
+    ):
+        raise ValueError("WebP header does not match image payload.")
+
+    canonical_b64 = base64.b64encode(decoded).decode("ascii")
+    return f"data:image/{mime_subtype};base64,{canonical_b64}"

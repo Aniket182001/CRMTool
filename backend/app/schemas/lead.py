@@ -104,8 +104,10 @@ class LeadCreate(BaseModel):
     company_institute: Optional[str] = Field(None, max_length=255)
     course: Optional[str] = Field(None, max_length=100)
     specialization: Optional[str] = Field(None, max_length=100)
+    degree_field: Optional[str] = Field(None, max_length=200)
     role: Optional[str] = Field(None, max_length=120)
     service_type: Optional[str] = Field(None, max_length=120)
+    service_name: Optional[str] = Field(None, max_length=120)
     source_project: Optional[str] = Field(None, max_length=100)
 
     country: Optional[str] = Field(None, max_length=100)
@@ -147,7 +149,7 @@ class LeadCreate(BaseModel):
             return None
         return v.strip() if isinstance(v, str) else v
 
-    @field_validator("role", "service_type", mode="after")
+    @field_validator("role", "service_type", "service_name", "degree_field", "source_project", mode="after")
     @classmethod
     def normalize_optional_profile_text(cls, v: Optional[str]) -> Optional[str]:
         if v is not None and not v.strip():
@@ -209,8 +211,10 @@ class LeadUpdate(BaseModel):
     company_institute: Optional[str] = Field(None, max_length=255)
     course: Optional[str] = Field(None, max_length=100)
     specialization: Optional[str] = Field(None, max_length=100)
+    degree_field: Optional[str] = Field(None, max_length=200)
     role: Optional[str] = Field(None, max_length=120)
     service_type: Optional[str] = Field(None, max_length=120)
+    service_name: Optional[str] = Field(None, max_length=120)
     source_project: Optional[str] = Field(None, max_length=100)
 
     country: Optional[str] = Field(None, max_length=100)
@@ -263,7 +267,7 @@ class LeadUpdate(BaseModel):
             return None
         return v.strip() if isinstance(v, str) else v
 
-    @field_validator("role", "service_type", mode="after")
+    @field_validator("role", "service_type", "service_name", "degree_field", "source_project", mode="after")
     @classmethod
     def normalize_optional_profile_text(cls, v: Optional[str]) -> Optional[str]:
         if v is not None and not v.strip():
@@ -333,8 +337,10 @@ class LeadResponse(BaseModel):
     company_institute: Optional[str] = None
     course: Optional[str] = None
     specialization: Optional[str] = None
+    degree_field: Optional[str] = None
     role: Optional[str] = None
     service_type: Optional[str] = None
+    service_name: Optional[str] = None
     source_project: Optional[str] = None
 
     country: Optional[str] = None
@@ -520,3 +526,27 @@ class LeadServiceDeleteResponse(BaseModel):
     message: str = "Service or product removed successfully"
     lead_id: uuid.UUID
     service_id: uuid.UUID
+
+
+class CourseCreateRequest(BaseModel):
+    """Request payload for adding a course to the shared system catalogue."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=100)
+
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_course_name(cls, v: str) -> str:
+        collapsed = " ".join(v.split())
+        if not collapsed:
+            raise ValueError("Course name cannot be empty or whitespace only.")
+        return collapsed
+
+
+class CourseItemResponse(BaseModel):
+    """Public representation of a shared catalogue course."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    created_at: datetime

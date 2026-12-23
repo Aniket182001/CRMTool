@@ -1,4 +1,4 @@
-"""FastAPI dependencies and authorization services for TrackEdge."""
+"""FastAPI dependencies and single-system authorization services for TrackEdge ERP."""
 import enum
 import logging
 import uuid
@@ -16,6 +16,7 @@ from app.models.crm import (
     LeadAccess,
     LeadPermission,
     MembershipStatus,
+    Organization,
     OrganizationMembership,
     OrgRole,
     User,
@@ -28,6 +29,27 @@ class LeadAction(str, enum.Enum):
     """Action types for lead authorization."""
     VIEW = "VIEW"
     EDIT = "EDIT"
+
+
+async def get_single_system(db: AsyncSession = Depends(get_db)) -> Organization:
+    """Resolve the single system record for this installation."""
+    orgs = (
+        await db.execute(
+            select(Organization).order_by(Organization.created_at.asc(), Organization.id.asc()).limit(2)
+        )
+    ).scalars().all()
+    if len(orgs) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ERP system is not initialized. Run bootstrap_admin.py first.",
+        )
+    if len(orgs) > 1:
+        logger.error("Single-system invariant violated: found %d system records", len(orgs))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Multiple system records detected; single-system invariant violated.",
+        )
+    return orgs[0]
 
 
 async def get_current_user(
@@ -65,74 +87,59 @@ async def get_current_user(
     return user
 
 
-async def get_current_org_membership(
-    organization_id: uuid.UUID,
+async def get_current_system_membership(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> OrganizationMembership:
-    """Resolve and return active membership of the current user in organization_id.
-
-    Raises:
-        HTTP 404: If the user is not an active member of the organization, or
-        if the organization does not exist. Generic 404 prevents disclosing
-        the existence of organizations to unauthorized users.
-    """
+    """Resolve and return the authenticated user's active role record in this ERP system."""
+    system = await get_single_system(db)
     stmt = select(OrganizationMembership).where(
-        OrganizationMembership.organization_id == organization_id,
+        OrganizationMembership.organization_id == system.id,
         OrganizationMembership.user_id == current_user.id,
         OrganizationMembership.status == MembershipStatus.ACTIVE.value,
     )
-    result = await db.execute(stmt)
-    membership: OrganizationMembership | None = result.scalar_one_or_none()
+    membership: OrganizationMembership | None = (await db.execute(stmt)).scalar_one_or_none()
 
     if membership is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Organization not found",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account does not have active access to this ERP system.",
         )
 
     return membership
 
 
-async def require_org_admin(
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+async def require_system_admin(
+    membership: OrganizationMembership = Depends(get_current_system_membership),
 ) -> OrganizationMembership:
-    """Require the resolved active membership to have the ADMIN role.
-
-    Raises:
-        HTTP 403: If the active member does not possess the ADMIN role.
-    """
+    """Require the authenticated user to be an active system admin."""
     if membership.role != OrgRole.ADMIN.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Operation not permitted",
+            detail="Only admins of the system are permitted to perform this action.",
         )
     return membership
 
 
 async def authorize_lead_access(
     lead_id: uuid.UUID,
-    organization_id: uuid.UUID,
     user: User,
     db: AsyncSession,
     action: LeadAction = LeadAction.VIEW,
 ) -> Lead:
-    """Core authorization service function for lead access.
+    """Core single-system authorization service for lead access.
 
     Verifies:
       1. User is active (otherwise 401).
-      2. User has active membership in organization_id (otherwise 404).
-      3. Lead exists and belongs to organization_id (otherwise 404).
+      2. User has active access to the single ERP system (otherwise 403).
+      3. Lead exists in the system (otherwise 404).
       4. User has permission for requested action (otherwise 403):
-         - Org ADMIN can VIEW and EDIT all leads in the organization.
+         - System ADMIN can VIEW and EDIT all leads in the system.
          - Lead owner (owner_id == user.id) can VIEW and EDIT.
          - User with explicit LeadAccess:
            - EDIT permission can VIEW and EDIT.
            - VIEW permission can VIEW (attempt to EDIT returns 403).
-         - All other members return 403.
-
-    Returns:
-        The authorized Lead instance.
+         - All other users return 403.
     """
     if not user.is_active:
         raise HTTPException(
@@ -140,59 +147,47 @@ async def authorize_lead_access(
             detail="Could not validate credentials",
         )
 
-    # 1. Verify active membership in organization
+    system = await get_single_system(db)
     mem_stmt = select(OrganizationMembership).where(
-        OrganizationMembership.organization_id == organization_id,
+        OrganizationMembership.organization_id == system.id,
         OrganizationMembership.user_id == user.id,
         OrganizationMembership.status == MembershipStatus.ACTIVE.value,
     )
-    mem_res = await db.execute(mem_stmt)
-    membership: OrganizationMembership | None = mem_res.scalar_one_or_none()
-
+    membership: OrganizationMembership | None = (await db.execute(mem_stmt)).scalar_one_or_none()
     if membership is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Organization not found",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account does not have active access to this ERP system.",
         )
 
-    # 2. Verify lead exists and strictly belongs to organization_id
     lead_stmt = select(Lead).where(
         Lead.id == lead_id,
-        Lead.organization_id == organization_id,
+        Lead.organization_id == system.id,
     )
-    lead_res = await db.execute(lead_stmt)
-    lead: Lead | None = lead_res.scalar_one_or_none()
-
+    lead: Lead | None = (await db.execute(lead_stmt)).scalar_one_or_none()
     if lead is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Lead not found",
         )
 
-    # 3. Check role/permission
-    # Org admin can view and edit all leads in the organization
     if membership.role == OrgRole.ADMIN.value:
         return lead
 
-    # Lead owner can view and edit their own leads
     if lead.owner_id == user.id:
         return lead
 
-    # Check explicit LeadAccess record
     access_stmt = select(LeadAccess).where(
         LeadAccess.lead_id == lead.id,
         LeadAccess.user_id == user.id,
     )
-    access_res = await db.execute(access_stmt)
-    access: LeadAccess | None = access_res.scalar_one_or_none()
-
+    access: LeadAccess | None = (await db.execute(access_stmt)).scalar_one_or_none()
     if access is not None:
         if access.permission == LeadPermission.EDIT.value:
             return lead
         if access.permission == LeadPermission.VIEW.value and action == LeadAction.VIEW:
             return lead
 
-    # In all other cases, member lacks permission
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Operation not permitted",
@@ -201,14 +196,12 @@ async def authorize_lead_access(
 
 async def require_lead_view(
     lead_id: uuid.UUID,
-    organization_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Lead:
     """FastAPI dependency: require VIEW permission on the lead."""
     return await authorize_lead_access(
         lead_id=lead_id,
-        organization_id=organization_id,
         user=current_user,
         db=db,
         action=LeadAction.VIEW,
@@ -217,14 +210,12 @@ async def require_lead_view(
 
 async def require_lead_edit(
     lead_id: uuid.UUID,
-    organization_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Lead:
     """FastAPI dependency: require EDIT permission on the lead."""
     return await authorize_lead_access(
         lead_id=lead_id,
-        organization_id=organization_id,
         user=current_user,
         db=db,
         action=LeadAction.EDIT,
@@ -233,11 +224,10 @@ async def require_lead_edit(
 
 async def require_lead_owner_or_admin(
     lead_id: uuid.UUID,
-    organization_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Lead:
-    """FastAPI dependency: require the caller to be the Lead Owner or an Org Admin.
+    """FastAPI dependency: require the caller to be the Lead Owner or a System Admin.
 
     Shared VIEW or EDIT permissions are explicitly NOT sufficient to manage
     access or transfer ownership.
@@ -248,39 +238,32 @@ async def require_lead_owner_or_admin(
             detail="Could not validate credentials",
         )
 
-    # 1. Verify active membership in organization
+    system = await get_single_system(db)
     mem_stmt = select(OrganizationMembership).where(
-        OrganizationMembership.organization_id == organization_id,
+        OrganizationMembership.organization_id == system.id,
         OrganizationMembership.user_id == current_user.id,
         OrganizationMembership.status == MembershipStatus.ACTIVE.value,
     )
-    mem_res = await db.execute(mem_stmt)
-    membership: OrganizationMembership | None = mem_res.scalar_one_or_none()
-
+    membership: OrganizationMembership | None = (await db.execute(mem_stmt)).scalar_one_or_none()
     if membership is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Organization not found",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account does not have active access to this ERP system.",
         )
 
-    # 2. Verify lead exists and strictly belongs to organization_id
     lead_stmt = select(Lead).where(
         Lead.id == lead_id,
-        Lead.organization_id == organization_id,
+        Lead.organization_id == system.id,
     )
-    lead_res = await db.execute(lead_stmt)
-    lead: Lead | None = lead_res.scalar_one_or_none()
-
+    lead: Lead | None = (await db.execute(lead_stmt)).scalar_one_or_none()
     if lead is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Lead not found",
         )
 
-    # 3. Check owner or admin
     is_admin = (membership.role == OrgRole.ADMIN.value)
     is_owner = (lead.owner_id == current_user.id)
-
     if not (is_admin or is_owner):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

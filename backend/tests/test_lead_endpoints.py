@@ -220,7 +220,7 @@ async def test_create_lead_by_member_defaults_to_self(client: AsyncClient, db_se
     }
 
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(member),
     )
@@ -252,7 +252,7 @@ async def test_create_lead_by_admin_defaults_to_self(client: AsyncClient, db_ses
     }
 
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(admin),
     )
@@ -278,7 +278,7 @@ async def test_create_lead_by_admin_assigns_to_another_member(client: AsyncClien
     }
 
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(admin),
     )
@@ -305,12 +305,12 @@ async def test_create_lead_by_member_specifying_owner_rejected(client: AsyncClie
         "owner_id": str(member2.id),
     }
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(member1),
     )
     assert res.status_code == 403
-    assert "Only organization admins can assign leads" in res.json()["detail"]
+    assert "Only admins of the system can assign leads" in res.json()["detail"]
 
     # Even attempting to assign to self explicitly is rejected for regular members
     payload_self = {
@@ -319,7 +319,7 @@ async def test_create_lead_by_member_specifying_owner_rejected(client: AsyncClie
         "owner_id": str(member1.id),
     }
     res_self = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload_self,
         headers=auth_header(member1),
     )
@@ -328,40 +328,38 @@ async def test_create_lead_by_member_specifying_owner_rejected(client: AsyncClie
 
 @pytest.mark.asyncio
 async def test_create_lead_by_admin_invalid_owner_scenarios(client: AsyncClient, db_session: AsyncSession):
-    """Admin assigning invalid, cross-org, suspended, or inactive owner receives 400 Bad Request."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+    """Admin assigning invalid, unassigned, suspended, or inactive owner receives 400 Bad Request."""
+    org = await create_organization(db_session, "System")
 
     admin = await create_user(db_session, "Admin 1")
-    await add_membership(db_session, org1, admin, role=OrgRole.ADMIN.value)
+    await add_membership(db_session, org, admin, role=OrgRole.ADMIN.value)
 
     # Scenario 1: Non-existent user UUID
     random_user_id = str(uuid.uuid4())
     res1 = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Test", "phone_1": "9876543210", "owner_id": random_user_id},
         headers=auth_header(admin),
     )
     assert res1.status_code == 400
-    assert "Assigned owner must be an active member" in res1.json()["detail"]
+    assert "Assigned owner must be an active" in res1.json()["detail"]
 
-    # Scenario 2: Cross-org user (active in Org 2 only)
-    cross_user = await create_user(db_session, "Cross User")
-    await add_membership(db_session, org2, cross_user, role=OrgRole.MEMBER.value)
+    # Scenario 2: Active user without active system access
+    unassigned_user = await create_user(db_session, "Unassigned User")
     res2 = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads",
-        json={"first_name": "Test", "phone_1": "9876543210", "owner_id": str(cross_user.id)},
+        "/api/v1/leads",
+        json={"first_name": "Test", "phone_1": "9876543210", "owner_id": str(unassigned_user.id)},
         headers=auth_header(admin),
     )
     assert res2.status_code == 400
 
-    # Scenario 3: Suspended member in Org 1
+    # Scenario 3: Suspended user in the system
     suspended_user = await create_user(db_session, "Suspended User")
     await add_membership(
-        db_session, org1, suspended_user, role=OrgRole.MEMBER.value, status=MembershipStatus.SUSPENDED.value
+        db_session, org, suspended_user, role=OrgRole.MEMBER.value, status=MembershipStatus.SUSPENDED.value
     )
     res3 = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Test", "phone_1": "9876543210", "owner_id": str(suspended_user.id)},
         headers=auth_header(admin),
     )
@@ -369,9 +367,9 @@ async def test_create_lead_by_admin_invalid_owner_scenarios(client: AsyncClient,
 
     # Scenario 4: Deactivated User account (is_active=False)
     inactive_user = await create_user(db_session, "Inactive User", is_active=False)
-    await add_membership(db_session, org1, inactive_user, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, inactive_user, role=OrgRole.MEMBER.value)
     res4 = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Test", "phone_1": "9876543210", "owner_id": str(inactive_user.id)},
         headers=auth_header(admin),
     )
@@ -380,7 +378,7 @@ async def test_create_lead_by_admin_invalid_owner_scenarios(client: AsyncClient,
 
 @pytest.mark.asyncio
 async def test_create_lead_unauthenticated_and_unauthorized(client: AsyncClient, db_session: AsyncSession):
-    """Unauthenticated, non-member, and suspended member requests fail appropriately."""
+    """Unauthenticated (401), unassigned (403), and suspended user (403) requests fail appropriately."""
     org = await create_organization(db_session, "Ages Edu")
     user = await create_user(db_session, "External User")
 
@@ -388,28 +386,28 @@ async def test_create_lead_unauthenticated_and_unauthorized(client: AsyncClient,
 
     # 1. No token -> 401
     res1 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=csrf_origin_headers(),
     )
     assert res1.status_code == 401
 
-    # 2. Non-member -> 404 (does not disclose org existence)
+    # 2. Unassigned user -> 403
     res2 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(user),
     )
-    assert res2.status_code == 404
+    assert res2.status_code == 403
 
-    # 3. Suspended member -> 404
+    # 3. Suspended user -> 403
     await add_membership(db_session, org, user, status=MembershipStatus.SUSPENDED.value)
     res3 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(user),
     )
-    assert res3.status_code == 404
+    assert res3.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -421,7 +419,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 1. Missing first_name -> 422
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"phone_1": "9876543210"},
         headers=auth_header(member),
     )
@@ -429,7 +427,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 2. Empty / whitespace first_name -> 422
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "   ", "phone_1": "9876543210"},
         headers=auth_header(member),
     )
@@ -437,7 +435,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 3. Missing phone_1 -> 422
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "ValidName"},
         headers=auth_header(member),
     )
@@ -445,7 +443,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 4. Invalid phone_1 format -> 422
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "ValidName", "phone_1": "abc-not-phone"},
         headers=auth_header(member),
     )
@@ -453,7 +451,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 5. Unknown extra fields forbidden -> 422
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "ValidName", "phone_1": "9876543210", "unknown_field": 123},
         headers=auth_header(member),
     )
@@ -461,7 +459,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 6. Naive datetime for next_follow_up rejected -> 422
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "ValidName",
             "phone_1": "9876543210",
@@ -474,7 +472,7 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 
     # 7. Timezone-aware datetime with offset accepted and normalized to UTC -> 201
     res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "ValidName",
             "phone_1": "9876543210",
@@ -496,25 +494,20 @@ async def test_create_lead_validation_rules(client: AsyncClient, db_session: Asy
 # ===========================================================================
 
 @pytest.mark.asyncio
-async def test_list_leads_admin_sees_all_leads_in_org(client: AsyncClient, db_session: AsyncSession):
-    """Admin sees all leads belonging to their org, but none from another org."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+async def test_list_leads_admin_sees_all_leads_in_system(client: AsyncClient, db_session: AsyncSession):
+    """Admin of the system sees all leads across all owners in the installation."""
+    org = await create_organization(db_session, "System")
 
     admin1 = await create_user(db_session, "Admin 1")
     member1 = await create_user(db_session, "Member 1")
-    await add_membership(db_session, org1, admin1, role=OrgRole.ADMIN.value)
-    await add_membership(db_session, org1, member1, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, admin1, role=OrgRole.ADMIN.value)
+    await add_membership(db_session, org, member1, role=OrgRole.MEMBER.value)
 
-    # Leads in Org 1
-    lead1 = await create_db_lead(db_session, org1, admin1, first_name="LeadAdmin")
-    lead2 = await create_db_lead(db_session, org1, member1, first_name="LeadMember")
-
-    # Lead in Org 2
-    lead_org2 = await create_db_lead(db_session, org2, admin1, first_name="LeadOrg2")
+    lead1 = await create_db_lead(db_session, org, admin1, first_name="LeadAdmin")
+    lead2 = await create_db_lead(db_session, org, member1, first_name="LeadMember")
 
     res = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(admin1),
     )
     assert res.status_code == 200
@@ -524,7 +517,6 @@ async def test_list_leads_admin_sees_all_leads_in_org(client: AsyncClient, db_se
     returned_ids = {item["id"] for item in data["items"]}
     assert str(lead1.id) in returned_ids
     assert str(lead2.id) in returned_ids
-    assert str(lead_org2.id) not in returned_ids
 
 
 @pytest.mark.asyncio
@@ -568,7 +560,7 @@ async def test_list_leads_member_visibility_owned_and_shared(client: AsyncClient
 
     # Query as member_viewer
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(member_viewer),
     )
     assert res.status_code == 200
@@ -584,24 +576,21 @@ async def test_list_leads_member_visibility_owned_and_shared(client: AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_list_leads_unauthenticated_and_cross_org(client: AsyncClient, db_session: AsyncSession):
-    """Unauthenticated requests return 401; non-member requests return 404."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
-
-    user = await create_user(db_session, "Org 2 Member")
-    await add_membership(db_session, org2, user, role=OrgRole.MEMBER.value)
+async def test_list_leads_unauthenticated_and_unassigned(client: AsyncClient, db_session: AsyncSession):
+    """Unauthenticated requests return 401; unassigned users return 403."""
+    await create_organization(db_session, "System")
+    user = await create_user(db_session, "Unassigned User")
 
     # 1. Unauthenticated -> 401
-    res1 = await client.get(f"/api/v1/organizations/{org1.id}/leads")
+    res1 = await client.get("/api/v1/leads")
     assert res1.status_code == 401
 
-    # 2. User belongs to Org 2, requests Org 1 -> 404
+    # 2. Unassigned user -> 403
     res2 = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(user),
     )
-    assert res2.status_code == 404
+    assert res2.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -620,7 +609,7 @@ async def test_list_leads_deterministic_ordering_newest_first(client: AsyncClien
     lead_new = await create_db_lead(db_session, org, admin, first_name="New", created_at=t2)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(admin),
     )
     assert res.status_code == 200
@@ -654,7 +643,7 @@ async def test_list_leads_pagination(client: AsyncClient, db_session: AsyncSessi
 
     # Page 1, page_size 2 -> returns latest 2 (Lead_4, Lead_3)
     res_p1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads?page=1&page_size=2",
+        "/api/v1/leads?page=1&page_size=2",
         headers=auth_header(admin),
     )
     assert res_p1.status_code == 200
@@ -668,7 +657,7 @@ async def test_list_leads_pagination(client: AsyncClient, db_session: AsyncSessi
 
     # Page 2, page_size 2 -> returns next 2 (Lead_2, Lead_1)
     res_p2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads?page=2&page_size=2",
+        "/api/v1/leads?page=2&page_size=2",
         headers=auth_header(admin),
     )
     assert res_p2.status_code == 200
@@ -682,7 +671,7 @@ async def test_list_leads_pagination(client: AsyncClient, db_session: AsyncSessi
 
     # Page 3, page_size 2 -> returns final 1 (Lead_0)
     res_p3 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads?page=3&page_size=2",
+        "/api/v1/leads?page=3&page_size=2",
         headers=auth_header(admin),
     )
     assert res_p3.status_code == 200
@@ -692,9 +681,9 @@ async def test_list_leads_pagination(client: AsyncClient, db_session: AsyncSessi
     assert d3["items"][0]["first_name"] == "Lead_0"
 
     # Invalid page bounds (page=0, page_size=0, page_size=101) -> 422
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads?page=0", headers=auth_header(admin))).status_code == 422
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads?page_size=0", headers=auth_header(admin))).status_code == 422
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads?page_size=101", headers=auth_header(admin))).status_code == 422
+    assert (await client.get("/api/v1/leads?page=0", headers=auth_header(admin))).status_code == 422
+    assert (await client.get("/api/v1/leads?page_size=0", headers=auth_header(admin))).status_code == 422
+    assert (await client.get("/api/v1/leads?page_size=101", headers=auth_header(admin))).status_code == 422
 
 
 @pytest.mark.asyncio
@@ -708,7 +697,7 @@ async def test_endpoint_slash_flexibility(client: AsyncClient, db_session: Async
 
     # POST with trailing slash
     res_post_slash = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/",
+        "/api/v1/leads/",
         json=payload,
         headers=auth_header(member),
     )
@@ -716,7 +705,7 @@ async def test_endpoint_slash_flexibility(client: AsyncClient, db_session: Async
 
     # POST without trailing slash
     res_post_no_slash = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json=payload,
         headers=auth_header(member),
     )
@@ -724,7 +713,7 @@ async def test_endpoint_slash_flexibility(client: AsyncClient, db_session: Async
 
     # GET with trailing slash
     res_get_slash = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/",
+        "/api/v1/leads/",
         headers=auth_header(member),
     )
     assert res_get_slash.status_code == 200
@@ -732,7 +721,7 @@ async def test_endpoint_slash_flexibility(client: AsyncClient, db_session: Async
 
     # GET without trailing slash
     res_get_no_slash = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(member),
     )
     assert res_get_no_slash.status_code == 200
@@ -744,18 +733,17 @@ async def test_endpoint_slash_flexibility(client: AsyncClient, db_session: Async
 # ===========================================================================
 
 @pytest.mark.asyncio
-async def test_list_leads_suspended_member_returns_404(client: AsyncClient, db_session: AsyncSession):
-    """Suspended member attempting to list leads receives 404 Not Found."""
+async def test_list_leads_suspended_member_returns_403(client: AsyncClient, db_session: AsyncSession):
+    """Suspended user attempting to list leads receives 403 Forbidden."""
     org = await create_organization(db_session, "Ages Edu")
     user = await create_user(db_session, "Suspended User")
     await add_membership(db_session, org, user, status=MembershipStatus.SUSPENDED.value)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(user),
     )
-    assert res.status_code == 404
-    assert res.json()["detail"] == "Organization not found"
+    assert res.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -766,7 +754,7 @@ async def test_list_leads_inactive_user_returns_401(client: AsyncClient, db_sess
     await add_membership(db_session, org, user)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(user),
     )
     assert res.status_code == 401
@@ -790,7 +778,7 @@ async def test_get_lead_by_admin(client: AsyncClient, db_session: AsyncSession):
     lead = await create_db_lead(db_session, org, member, first_name="Azharkhan")
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(admin),
     )
     assert res.status_code == 200
@@ -811,7 +799,7 @@ async def test_get_lead_by_owner(client: AsyncClient, db_session: AsyncSession):
     lead = await create_db_lead(db_session, org, member, first_name="OwnerLead")
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(member),
     )
     assert res.status_code == 200
@@ -839,7 +827,7 @@ async def test_get_lead_by_view_shared_member(client: AsyncClient, db_session: A
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(viewer),
     )
     assert res.status_code == 200
@@ -867,7 +855,7 @@ async def test_get_lead_by_edit_shared_member(client: AsyncClient, db_session: A
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(editor),
     )
     assert res.status_code == 200
@@ -886,7 +874,7 @@ async def test_get_lead_by_unrelated_member_rejected(client: AsyncClient, db_ses
     lead = await create_db_lead(db_session, org, owner, first_name="PrivateLead")
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(unrelated),
     )
     assert res.status_code == 403
@@ -894,31 +882,16 @@ async def test_get_lead_by_unrelated_member_rejected(client: AsyncClient, db_ses
 
 
 @pytest.mark.asyncio
-async def test_get_lead_cross_org_and_nonexistent_returns_404(client: AsyncClient, db_session: AsyncSession):
-    """Cross-org lead ID or non-existent lead ID returns 404 without leaking existence."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+async def test_get_lead_nonexistent_returns_404(client: AsyncClient, db_session: AsyncSession):
+    """Non-existent lead ID returns 404 without leaking existence."""
+    org = await create_organization(db_session, "System")
 
     user1 = await create_user(db_session, "User 1")
-    await add_membership(db_session, org1, user1, role=OrgRole.ADMIN.value)
+    await add_membership(db_session, org, user1, role=OrgRole.ADMIN.value)
 
-    # Lead in Org 2
-    user2 = await create_user(db_session, "User 2")
-    await add_membership(db_session, org2, user2, role=OrgRole.ADMIN.value)
-    lead_org2 = await create_db_lead(db_session, org2, user2, first_name="Org2Lead")
-
-    # 1. Accessing Org 2 lead via Org 1 path returns 404
-    res_cross = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads/{lead_org2.id}",
-        headers=auth_header(user1),
-    )
-    assert res_cross.status_code == 404
-    assert res_cross.json()["detail"] == "Lead not found"
-
-    # 2. Accessing non-existent lead ID returns 404
     fake_id = uuid.uuid4()
     res_nonexistent = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads/{fake_id}",
+        f"/api/v1/leads/{fake_id}",
         headers=auth_header(user1),
     )
     assert res_nonexistent.status_code == 404
@@ -927,33 +900,33 @@ async def test_get_lead_cross_org_and_nonexistent_returns_404(client: AsyncClien
 
 @pytest.mark.asyncio
 async def test_get_lead_unauthenticated_inactive_and_suspended(client: AsyncClient, db_session: AsyncSession):
-    """Unauthenticated (401), inactive user (401), and suspended member (404) are denied retrieval."""
+    """Unauthenticated (401), inactive user (401), and suspended user (403) are denied retrieval."""
     org = await create_organization(db_session, "Ages Edu")
     owner = await create_user(db_session, "Owner")
     await add_membership(db_session, org, owner)
     lead = await create_db_lead(db_session, org, owner)
 
     # 1. Unauthenticated -> 401
-    res1 = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}")
+    res1 = await client.get(f"/api/v1/leads/{lead.id}")
     assert res1.status_code == 401
 
     # 2. Inactive user -> 401
     inactive_user = await create_user(db_session, "Inactive", is_active=False)
     await add_membership(db_session, org, inactive_user)
     res2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(inactive_user),
     )
     assert res2.status_code == 401
 
-    # 3. Suspended member -> 404
+    # 3. Suspended user -> 403
     suspended_user = await create_user(db_session, "Suspended")
     await add_membership(db_session, org, suspended_user, status=MembershipStatus.SUSPENDED.value)
     res3 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(suspended_user),
     )
-    assert res3.status_code == 404
+    assert res3.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -966,14 +939,14 @@ async def test_get_lead_slash_flexibility(client: AsyncClient, db_session: Async
 
     # Without trailing slash
     res1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(owner),
     )
     assert res1.status_code == 200
 
     # With trailing slash
     res2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/",
+        f"/api/v1/leads/{lead.id}/",
         headers=auth_header(owner),
     )
     assert res2.status_code == 200
@@ -999,7 +972,7 @@ async def test_update_lead_by_admin(client: AsyncClient, db_session: AsyncSessio
         "status": "Interested",
     }
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(admin),
     )
@@ -1023,7 +996,7 @@ async def test_update_lead_by_owner(client: AsyncClient, db_session: AsyncSessio
 
     payload = {"first_name": "NewFirst", "notes": "Updated by owner"}
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(owner),
     )
@@ -1054,7 +1027,7 @@ async def test_update_lead_by_edit_shared_member(client: AsyncClient, db_session
 
     payload = {"notes": "Editor updated notes on candidate"}
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(editor),
     )
@@ -1085,7 +1058,7 @@ async def test_update_lead_by_view_shared_member_rejected_403(client: AsyncClien
 
     payload = {"first_name": "ViewerTryingToEdit"}
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(viewer),
     )
@@ -1106,7 +1079,7 @@ async def test_update_lead_by_unrelated_member_rejected_403(client: AsyncClient,
 
     payload = {"notes": "Intruder trying to update notes"}
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(unrelated),
     )
@@ -1115,33 +1088,18 @@ async def test_update_lead_by_unrelated_member_rejected_403(client: AsyncClient,
 
 
 @pytest.mark.asyncio
-async def test_update_lead_cross_org_and_nonexistent_returns_404(client: AsyncClient, db_session: AsyncSession):
-    """Cross-org lead ID or nonexistent lead ID returns 404."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+async def test_update_lead_nonexistent_returns_404(client: AsyncClient, db_session: AsyncSession):
+    """Nonexistent lead ID returns 404."""
+    org = await create_organization(db_session, "System")
 
     admin1 = await create_user(db_session, "Admin 1")
-    await add_membership(db_session, org1, admin1, role=OrgRole.ADMIN.value)
+    await add_membership(db_session, org, admin1, role=OrgRole.ADMIN.value)
 
-    user2 = await create_user(db_session, "User 2")
-    await add_membership(db_session, org2, user2, role=OrgRole.ADMIN.value)
-    lead_org2 = await create_db_lead(db_session, org2, user2)
+    payload = {"first_name": "MissingUpdate"}
 
-    payload = {"first_name": "CrossOrgUpdate"}
-
-    # Cross-org lead
-    res_cross = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{lead_org2.id}",
-        json=payload,
-        headers=auth_header(admin1),
-    )
-    assert res_cross.status_code == 404
-    assert res_cross.json()["detail"] == "Lead not found"
-
-    # Nonexistent lead
     fake_id = uuid.uuid4()
     res_nonexistent = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{fake_id}",
+        f"/api/v1/leads/{fake_id}",
         json=payload,
         headers=auth_header(admin1),
     )
@@ -1157,7 +1115,7 @@ async def test_update_lead_empty_payload_returns_400(client: AsyncClient, db_ses
     lead = await create_db_lead(db_session, org, owner)
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={},
         headers=auth_header(owner),
     )
@@ -1175,7 +1133,7 @@ async def test_update_lead_explicit_null_on_required_fields_rejected_422(client:
 
     for field in ["first_name", "phone_1", "status"]:
         res = await client.patch(
-            f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+            f"/api/v1/leads/{lead.id}",
             json={field: None},
             headers=auth_header(owner),
         )
@@ -1204,7 +1162,7 @@ async def test_update_lead_clearable_fields_cleared(client: AsyncClient, db_sess
         "next_follow_up": None,
     }
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(owner),
     )
@@ -1236,7 +1194,7 @@ async def test_update_lead_unknown_and_server_managed_fields_rejected_422(client
     ]
     for forbidden in forbidden_payloads:
         res = await client.patch(
-            f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+            f"/api/v1/leads/{lead.id}",
             json=forbidden,
             headers=auth_header(owner),
         )
@@ -1267,7 +1225,7 @@ async def test_update_lead_actor_and_audit_fields_behavior(client: AsyncClient, 
 
     # Admin updates only the notes
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"notes": "Updated by admin"},
         headers=auth_header(admin),
     )
@@ -1300,7 +1258,7 @@ async def test_update_lead_datetime_validation(client: AsyncClient, db_session: 
 
     # 1. Naive datetime rejected
     res_naive = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"next_follow_up": "2026-12-05T10:00:00"},
         headers=auth_header(owner),
     )
@@ -1310,7 +1268,7 @@ async def test_update_lead_datetime_validation(client: AsyncClient, db_session: 
     # 2. Timezone-aware datetime accepted and converted to UTC
     # 18:30 +05:30 is 13:00 UTC
     res_aware = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"next_follow_up": "2026-12-05T18:30:00+05:30"},
         headers=auth_header(owner),
     )
@@ -1323,7 +1281,7 @@ async def test_update_lead_datetime_validation(client: AsyncClient, db_session: 
 
 @pytest.mark.asyncio
 async def test_update_lead_inactive_and_suspended_denied(client: AsyncClient, db_session: AsyncSession):
-    """Inactive users (401) and suspended members (404) cannot update leads."""
+    """Inactive users (401) and suspended users (403) cannot update leads."""
     org = await create_organization(db_session, "Ages Edu")
     owner = await create_user(db_session, "Owner User")
     await add_membership(db_session, org, owner)
@@ -1335,21 +1293,21 @@ async def test_update_lead_inactive_and_suspended_denied(client: AsyncClient, db
     inactive_user = await create_user(db_session, "Inactive User", is_active=False)
     await add_membership(db_session, org, inactive_user)
     res_inactive = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(inactive_user),
     )
     assert res_inactive.status_code == 401
 
-    # Suspended member -> 404
+    # Suspended user -> 403
     suspended_user = await create_user(db_session, "Suspended User")
     await add_membership(db_session, org, suspended_user, status=MembershipStatus.SUSPENDED.value)
     res_suspended = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json=payload,
         headers=auth_header(suspended_user),
     )
-    assert res_suspended.status_code == 404
+    assert res_suspended.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -1362,7 +1320,7 @@ async def test_update_lead_slash_flexibility(client: AsyncClient, db_session: As
 
     # Without trailing slash
     res1 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"notes": "Without slash"},
         headers=auth_header(owner),
     )
@@ -1371,7 +1329,7 @@ async def test_update_lead_slash_flexibility(client: AsyncClient, db_session: As
 
     # With trailing slash
     res2 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/",
+        f"/api/v1/leads/{lead.id}/",
         json={"notes": "With slash"},
         headers=auth_header(owner),
     )
@@ -1392,12 +1350,12 @@ async def test_mobile_protection_member_owner_patch_phone1_rejected(client: Asyn
     lead = await create_db_lead(db_session, org, owner, phone_1="+91 9825054013")
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_1": "+91 9999988888"},
         headers=auth_header(owner),
     )
     assert res.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -1409,12 +1367,12 @@ async def test_mobile_protection_member_owner_patch_phone2_rejected(client: Asyn
     lead = await create_db_lead(db_session, org, owner)
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_2": "+91 9888877777"},
         headers=auth_header(owner),
     )
     assert res.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -1428,12 +1386,12 @@ async def test_mobile_protection_member_owner_clear_phone2_rejected(client: Asyn
     await db_session.commit()
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_2": None},
         headers=auth_header(owner),
     )
     assert res.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -1448,7 +1406,7 @@ async def test_mobile_protection_member_owner_same_phone_rejected(client: AsyncC
 
     # Submitting identical phone_1
     res1 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_1": "+91 9825054013"},
         headers=auth_header(owner),
     )
@@ -1456,7 +1414,7 @@ async def test_mobile_protection_member_owner_same_phone_rejected(client: AsyncC
 
     # Submitting identical phone_2
     res2 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_2": "+91 9111122222"},
         headers=auth_header(owner),
     )
@@ -1472,7 +1430,7 @@ async def test_mobile_protection_member_owner_combined_fields_rejected(client: A
     lead = await create_db_lead(db_session, org, owner, first_name="OriginalName", phone_1="+91 9825054013")
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"first_name": "NewName", "phone_1": "+91 9999988888"},
         headers=auth_header(owner),
     )
@@ -1500,7 +1458,7 @@ async def test_mobile_protection_member_edit_permission_rejected(client: AsyncCl
 
     # Attempting to change phone_1 -> 403
     res1 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_1": "+91 9111100000"},
         headers=auth_header(editor),
     )
@@ -1508,7 +1466,7 @@ async def test_mobile_protection_member_edit_permission_rejected(client: AsyncCl
 
     # Attempting to set phone_2 -> 403
     res2 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_2": "+91 9111100000"},
         headers=auth_header(editor),
     )
@@ -1530,7 +1488,7 @@ async def test_mobile_protection_member_edit_permission_non_mobile_succeeds(clie
     await db_session.commit()
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"notes": "Updated notes by editor"},
         headers=auth_header(editor),
     )
@@ -1550,7 +1508,7 @@ async def test_mobile_protection_admin_can_update_and_clear_phones(client: Async
 
     # 1. Admin updates phone_1 and phone_2
     res1 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_1": "+91 9777788888", "phone_2": "+91 9666655555"},
         headers=auth_header(admin),
     )
@@ -1561,7 +1519,7 @@ async def test_mobile_protection_admin_can_update_and_clear_phones(client: Async
 
     # 2. Admin clears optional phone_2 to null
     res2 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_2": None},
         headers=auth_header(admin),
     )
@@ -1582,7 +1540,7 @@ async def test_mobile_protection_transferred_member_owner_cannot_update_phones(c
 
     # Admin transfers ownership to new_owner
     res_transfer = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(new_owner.id)},
         headers=auth_header(admin),
     )
@@ -1591,12 +1549,12 @@ async def test_mobile_protection_transferred_member_owner_cannot_update_phones(c
 
     # New owner attempts to change phone_1 -> 403
     res_patch = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"phone_1": "+91 9555544444"},
         headers=auth_header(new_owner),
     )
     assert res_patch.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res_patch.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res_patch.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -1630,7 +1588,7 @@ async def test_mobile_protection_shared_edit_member_simultaneous_dual_phones_rej
 
     # Submit one PATCH request containing both phone_1 and phone_2 along with an unrelated field (first_name)
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={
             "phone_1": "+91 9999900000",
             "phone_2": "+91 9888800000",
@@ -1639,7 +1597,7 @@ async def test_mobile_protection_shared_edit_member_simultaneous_dual_phones_rej
         headers=auth_header(editor),
     )
     assert res.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res.json()["detail"]
 
     # Verify database state: neither phone changed, no unrelated field partially updated
     await db_session.refresh(lead)
@@ -1683,7 +1641,7 @@ async def test_mobile_protection_former_owner_retaining_edit_access_cannot_updat
 
     # 2. Ownership is transferred to new_owner using the transfer workflow
     res_transfer = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(new_owner.id)},
         headers=auth_header(former_owner),
     )
@@ -1692,14 +1650,14 @@ async def test_mobile_protection_former_owner_retaining_edit_access_cannot_updat
 
     # 3. Former owner retains explicit EDIT access: can retrieve lead
     res_get = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(former_owner),
     )
     assert res_get.status_code == 200
 
     # 4. Former owner can edit permitted non-mobile fields according to explicit EDIT grant
     res_valid_edit = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"first_name": "ValidUpdateName", "notes": "Updated by former owner"},
         headers=auth_header(former_owner),
     )
@@ -1716,7 +1674,7 @@ async def test_mobile_protection_former_owner_retaining_edit_access_cannot_updat
 
     # 5. Former owner attempts to update phone_1 and phone_2 along with an unrelated field (notes) -> 403
     res_phone = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={
             "phone_1": "+91 9999900000",
             "phone_2": "+91 9888800000",
@@ -1725,7 +1683,7 @@ async def test_mobile_protection_former_owner_retaining_edit_access_cannot_updat
         headers=auth_header(former_owner),
     )
     assert res_phone.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res_phone.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res_phone.json()["detail"]
 
     # Verify database state: neither phone changed and no partial update occurred
     await db_session.refresh(lead)
@@ -1771,7 +1729,7 @@ async def test_list_access_by_owner_and_admin(client: AsyncClient, db_session: A
 
     # 1. Owner lists access
     res_owner = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access",
+        f"/api/v1/leads/{lead.id}/access",
         headers=auth_header(owner),
     )
     assert res_owner.status_code == 200
@@ -1786,7 +1744,7 @@ async def test_list_access_by_owner_and_admin(client: AsyncClient, db_session: A
 
     # 2. Admin lists access
     res_admin = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access",
+        f"/api/v1/leads/{lead.id}/access",
         headers=auth_header(admin),
     )
     assert res_admin.status_code == 200
@@ -1815,49 +1773,36 @@ async def test_list_access_unauthorized_members_rejected_403(client: AsyncClient
 
     # Editor cannot list access
     res_edit = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access",
+        f"/api/v1/leads/{lead.id}/access",
         headers=auth_header(editor),
     )
     assert res_edit.status_code == 403
 
     # Viewer cannot list access
     res_view = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access",
+        f"/api/v1/leads/{lead.id}/access",
         headers=auth_header(viewer),
     )
     assert res_view.status_code == 403
 
     # Unrelated member cannot list access
     res_unrelated = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access",
+        f"/api/v1/leads/{lead.id}/access",
         headers=auth_header(unrelated),
     )
     assert res_unrelated.status_code == 403
 
 
 @pytest.mark.asyncio
-async def test_list_access_cross_org_and_nonexistent_returns_404(client: AsyncClient, db_session: AsyncSession):
-    """Cross-org lead ID or nonexistent lead ID returns 404."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+async def test_list_access_nonexistent_returns_404(client: AsyncClient, db_session: AsyncSession):
+    """Nonexistent lead ID returns 404."""
+    org = await create_organization(db_session, "System")
 
     admin1 = await create_user(db_session, "Admin 1")
-    admin2 = await create_user(db_session, "Admin 2")
-    await add_membership(db_session, org1, admin1, role=OrgRole.ADMIN.value)
-    await add_membership(db_session, org2, admin2, role=OrgRole.ADMIN.value)
+    await add_membership(db_session, org, admin1, role=OrgRole.ADMIN.value)
 
-    lead_org2 = await create_db_lead(db_session, org2, admin2)
-
-    # Cross-org
-    res_cross = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads/{lead_org2.id}/access",
-        headers=auth_header(admin1),
-    )
-    assert res_cross.status_code == 404
-
-    # Nonexistent
     res_fake = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads/{uuid.uuid4()}/access",
+        f"/api/v1/leads/{uuid.uuid4()}/access",
         headers=auth_header(admin1),
     )
     assert res_fake.status_code == 404
@@ -1883,7 +1828,7 @@ async def test_grant_and_update_access_by_owner_and_admin(client: AsyncClient, d
 
     # 1. Owner grants VIEW access -> 200, creates LeadActivity "lead_shared"
     res1 = await client.put(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access/{recipient.id}",
+        f"/api/v1/leads/{lead.id}/access/{recipient.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
@@ -1901,7 +1846,7 @@ async def test_grant_and_update_access_by_owner_and_admin(client: AsyncClient, d
 
     # 2. Idempotent repeat: calling PUT with same permission VIEW does not create duplicate activity
     res_repeat = await client.put(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access/{recipient.id}",
+        f"/api/v1/leads/{lead.id}/access/{recipient.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
@@ -1911,7 +1856,7 @@ async def test_grant_and_update_access_by_owner_and_admin(client: AsyncClient, d
 
     # 3. Admin updates permission to EDIT -> 200, creates LeadActivity "lead_access_updated"
     res2 = await client.put(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access/{recipient.id}",
+        f"/api/v1/leads/{lead.id}/access/{recipient.id}",
         json={"permission": "EDIT"},
         headers=auth_header(admin),
     )
@@ -1927,38 +1872,36 @@ async def test_grant_and_update_access_by_owner_and_admin(client: AsyncClient, d
 
 @pytest.mark.asyncio
 async def test_grant_access_validation_and_rejections(client: AsyncClient, db_session: AsyncSession):
-    """Rejects granting access to owner, cross-org users, inactive users, suspended members, invalid permission."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+    """Rejects granting access to owner, unassigned users, inactive users, suspended members, invalid permission."""
+    org = await create_organization(db_session, "System")
 
     owner = await create_user(db_session, "Owner User")
-    await add_membership(db_session, org1, owner, role=OrgRole.MEMBER.value)
-    lead = await create_db_lead(db_session, org1, owner)
+    await add_membership(db_session, org, owner, role=OrgRole.MEMBER.value)
+    lead = await create_db_lead(db_session, org, owner)
 
     # 1. Cannot grant access to the lead owner (400)
     res_self = await client.put(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/access/{owner.id}",
+        f"/api/v1/leads/{lead.id}/access/{owner.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
     assert res_self.status_code == 400
     assert "Cannot grant explicit access to the lead owner" in res_self.json()["detail"]
 
-    # 2. Cross-org recipient (400)
-    cross_user = await create_user(db_session, "Cross User")
-    await add_membership(db_session, org2, cross_user, role=OrgRole.MEMBER.value)
-    res_cross = await client.put(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/access/{cross_user.id}",
+    # 2. Unassigned recipient (400)
+    unassigned_user = await create_user(db_session, "Unassigned User")
+    res_unassigned = await client.put(
+        f"/api/v1/leads/{lead.id}/access/{unassigned_user.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
-    assert res_cross.status_code == 400
+    assert res_unassigned.status_code == 400
 
     # 3. Inactive recipient (400)
     inactive_user = await create_user(db_session, "Inactive User", is_active=False)
-    await add_membership(db_session, org1, inactive_user, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, inactive_user, role=OrgRole.MEMBER.value)
     res_inactive = await client.put(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/access/{inactive_user.id}",
+        f"/api/v1/leads/{lead.id}/access/{inactive_user.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
@@ -1966,9 +1909,9 @@ async def test_grant_access_validation_and_rejections(client: AsyncClient, db_se
 
     # 4. Suspended member recipient (400)
     suspended_user = await create_user(db_session, "Suspended User")
-    await add_membership(db_session, org1, suspended_user, status=MembershipStatus.SUSPENDED.value)
+    await add_membership(db_session, org, suspended_user, status=MembershipStatus.SUSPENDED.value)
     res_suspended = await client.put(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/access/{suspended_user.id}",
+        f"/api/v1/leads/{lead.id}/access/{suspended_user.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
@@ -1976,9 +1919,9 @@ async def test_grant_access_validation_and_rejections(client: AsyncClient, db_se
 
     # 5. Invalid permission (422)
     valid_member = await create_user(db_session, "Valid Member")
-    await add_membership(db_session, org1, valid_member, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, valid_member, role=OrgRole.MEMBER.value)
     res_bad_perm = await client.put(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/access/{valid_member.id}",
+        f"/api/v1/leads/{lead.id}/access/{valid_member.id}",
         json={"permission": "SUPERUSER"},
         headers=auth_header(owner),
     )
@@ -2007,23 +1950,23 @@ async def test_revoke_access_by_owner_and_admin(client: AsyncClient, db_session:
     await db_session.commit()
 
     # Recipient can currently view
-    res_check = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}", headers=auth_header(recipient))
+    res_check = await client.get(f"/api/v1/leads/{lead.id}", headers=auth_header(recipient))
     assert res_check.status_code == 200
 
     # Owner revokes access
     res_del = await client.delete(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access/{recipient.id}",
+        f"/api/v1/leads/{lead.id}/access/{recipient.id}",
         headers=auth_header(owner),
     )
     assert res_del.status_code == 200
     assert res_del.json()["message"] == "Access grant revoked successfully"
 
     # Recipient now receives 403
-    res_lost = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}", headers=auth_header(recipient))
+    res_lost = await client.get(f"/api/v1/leads/{lead.id}", headers=auth_header(recipient))
     assert res_lost.status_code == 403
 
     # Lead was NOT deleted
-    res_lead = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}", headers=auth_header(owner))
+    res_lead = await client.get(f"/api/v1/leads/{lead.id}", headers=auth_header(owner))
     assert res_lead.status_code == 200
 
     # Activity event recorded
@@ -2044,7 +1987,7 @@ async def test_revoke_nonexistent_grant_returns_404(client: AsyncClient, db_sess
     lead = await create_db_lead(db_session, org, owner)
 
     res = await client.delete(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access/{other.id}",
+        f"/api/v1/leads/{lead.id}/access/{other.id}",
         headers=auth_header(owner),
     )
     assert res.status_code == 404
@@ -2073,7 +2016,7 @@ async def test_revoke_by_unauthorized_member_rejected_403(client: AsyncClient, d
     await db_session.commit()
 
     res = await client.delete(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/access/{target.id}",
+        f"/api/v1/leads/{lead.id}/access/{target.id}",
         headers=auth_header(editor),
     )
     assert res.status_code == 403
@@ -2104,7 +2047,7 @@ async def test_transfer_ownership_by_owner_and_admin(client: AsyncClient, db_ses
 
     # 1. Owner transfers ownership to new_owner
     res_transfer = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(new_owner.id)},
         headers=auth_header(owner),
     )
@@ -2125,11 +2068,11 @@ async def test_transfer_ownership_by_owner_and_admin(client: AsyncClient, db_ses
     assert acts[0].activity_metadata["new_owner_id"] == str(new_owner.id)
 
     # Former owner loses access because no explicit grant remains
-    res_former = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}", headers=auth_header(owner))
+    res_former = await client.get(f"/api/v1/leads/{lead.id}", headers=auth_header(owner))
     assert res_former.status_code == 403
 
     # New owner has owner-level access
-    res_new = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}", headers=auth_header(new_owner))
+    res_new = await client.get(f"/api/v1/leads/{lead.id}", headers=auth_header(new_owner))
     assert res_new.status_code == 200
 
 
@@ -2142,7 +2085,7 @@ async def test_transfer_ownership_idempotent_current_owner(client: AsyncClient, 
     lead = await create_db_lead(db_session, org, owner)
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(owner.id)},
         headers=auth_header(owner),
     )
@@ -2172,54 +2115,52 @@ async def test_transfer_ownership_former_owner_retains_explicit_grant(client: As
 
     # Transfer ownership
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(new_owner.id)},
         headers=auth_header(owner),
     )
     assert res.status_code == 200
 
     # Former owner retains VIEW access
-    res_former = await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}", headers=auth_header(owner))
+    res_former = await client.get(f"/api/v1/leads/{lead.id}", headers=auth_header(owner))
     assert res_former.status_code == 200
 
 
 @pytest.mark.asyncio
 async def test_transfer_ownership_validation_rejections(client: AsyncClient, db_session: AsyncSession):
-    """Rejects cross-org, inactive, suspended, or non-member new owner, and unauthorized actors."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+    """Rejects unassigned, inactive, or suspended new owner, and unauthorized actors."""
+    org = await create_organization(db_session, "System")
 
     owner = await create_user(db_session, "Owner User")
     unauthorized = await create_user(db_session, "Unauthorized User")
-    await add_membership(db_session, org1, owner)
-    await add_membership(db_session, org1, unauthorized)
-    lead = await create_db_lead(db_session, org1, owner)
+    await add_membership(db_session, org, owner)
+    await add_membership(db_session, org, unauthorized)
+    lead = await create_db_lead(db_session, org, owner)
 
     # 1. Unauthorized member cannot transfer ownership (403)
     valid_new = await create_user(db_session, "Valid New")
-    await add_membership(db_session, org1, valid_new)
+    await add_membership(db_session, org, valid_new)
     res_unauth = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(valid_new.id)},
         headers=auth_header(unauthorized),
     )
     assert res_unauth.status_code == 403
 
-    # 2. Cross-org new owner (400)
-    cross_user = await create_user(db_session, "Cross User")
-    await add_membership(db_session, org2, cross_user)
-    res_cross = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/owner",
-        json={"new_owner_id": str(cross_user.id)},
+    # 2. Unassigned new owner (400)
+    unassigned_user = await create_user(db_session, "Unassigned User")
+    res_unassigned = await client.patch(
+        f"/api/v1/leads/{lead.id}/owner",
+        json={"new_owner_id": str(unassigned_user.id)},
         headers=auth_header(owner),
     )
-    assert res_cross.status_code == 400
+    assert res_unassigned.status_code == 400
 
     # 3. Inactive new owner (400)
     inactive_user = await create_user(db_session, "Inactive User", is_active=False)
-    await add_membership(db_session, org1, inactive_user)
+    await add_membership(db_session, org, inactive_user)
     res_inactive = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(inactive_user.id)},
         headers=auth_header(owner),
     )
@@ -2227,9 +2168,9 @@ async def test_transfer_ownership_validation_rejections(client: AsyncClient, db_
 
     # 4. Suspended new owner (400)
     suspended_user = await create_user(db_session, "Suspended User")
-    await add_membership(db_session, org1, suspended_user, status=MembershipStatus.SUSPENDED.value)
+    await add_membership(db_session, org, suspended_user, status=MembershipStatus.SUSPENDED.value)
     res_suspended = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/owner",
+        f"/api/v1/leads/{lead.id}/owner",
         json={"new_owner_id": str(suspended_user.id)},
         headers=auth_header(owner),
     )
@@ -2249,7 +2190,7 @@ async def test_status_lifecycle_owner_changes_status_and_logs_activity(client: A
     lead = await create_db_lead(db_session, org, owner, status="New Leads")
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Call Back"},
         headers=auth_header(owner),
     )
@@ -2285,7 +2226,7 @@ async def test_status_lifecycle_admin_changes_status(client: AsyncClient, db_ses
     lead = await create_db_lead(db_session, org, owner, status="New Leads")
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Prospects"},
         headers=auth_header(admin),
     )
@@ -2319,7 +2260,7 @@ async def test_status_lifecycle_shared_edit_member_changes_status(client: AsyncC
     await db_session.commit()
 
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Interested"},
         headers=auth_header(editor),
     )
@@ -2358,7 +2299,7 @@ async def test_status_lifecycle_shared_view_and_unrelated_members_cannot_change_
 
     # 1. Shared VIEW member cannot update status (403)
     res_view = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Interested"},
         headers=auth_header(viewer),
     )
@@ -2366,7 +2307,7 @@ async def test_status_lifecycle_shared_view_and_unrelated_members_cannot_change_
 
     # 2. Unrelated member cannot update status (403)
     res_unrelated = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Interested"},
         headers=auth_header(unrelated),
     )
@@ -2387,22 +2328,20 @@ async def test_status_lifecycle_shared_view_and_unrelated_members_cannot_change_
 
 
 @pytest.mark.asyncio
-async def test_status_lifecycle_cross_org_access_returns_404(client: AsyncClient, db_session: AsyncSession):
-    """Cross-organization status update returns 404."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
-    user2 = await create_user(db_session, "User in Org 2")
-    owner1 = await create_user(db_session, "Owner in Org 1")
-    await add_membership(db_session, org1, owner1)
-    await add_membership(db_session, org2, user2)
-    lead = await create_db_lead(db_session, org1, owner1)
+async def test_status_lifecycle_unassigned_access_returns_403(client: AsyncClient, db_session: AsyncSession):
+    """Unassigned user status update returns 403."""
+    org = await create_organization(db_session, "System")
+    unassigned = await create_user(db_session, "Unassigned User")
+    owner1 = await create_user(db_session, "Owner User")
+    await add_membership(db_session, org, owner1)
+    lead = await create_db_lead(db_session, org, owner1)
 
     res = await client.patch(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Interested"},
-        headers=auth_header(user2),
+        headers=auth_header(unassigned),
     )
-    assert res.status_code == 404
+    assert res.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -2415,7 +2354,7 @@ async def test_status_lifecycle_invalid_and_null_status_rejected_with_422(client
 
     # 1. Invalid status string -> 422
     res_invalid = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "NotAValidStatus"},
         headers=auth_header(owner),
     )
@@ -2423,7 +2362,7 @@ async def test_status_lifecycle_invalid_and_null_status_rejected_with_422(client
 
     # 2. Null status -> 422
     res_null = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": None},
         headers=auth_header(owner),
     )
@@ -2453,7 +2392,7 @@ async def test_status_lifecycle_submitting_identical_status_does_not_create_dupl
 
     # 1. Submitting identical status "New Leads" -> 200, no activity logged
     res1 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "New Leads"},
         headers=auth_header(owner),
     )
@@ -2469,7 +2408,7 @@ async def test_status_lifecycle_submitting_identical_status_does_not_create_dupl
 
     # 2. Submitting genuine status change -> 200, exactly 1 activity logged
     res2 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Call Back"},
         headers=auth_header(owner),
     )
@@ -2486,7 +2425,7 @@ async def test_status_lifecycle_submitting_identical_status_does_not_create_dupl
 
     # 3. Submitting identical status "Call Back" again -> 200, activity count remains 1
     res3 = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Call Back"},
         headers=auth_header(owner),
     )
@@ -2510,12 +2449,12 @@ async def test_status_lifecycle_member_status_change_with_phone_rejected_403_and
 
     # Member owner attempts combined status + phone update -> 403
     res = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Enrolled", "phone_1": "+91 9999900000"},
         headers=auth_header(owner),
     )
     assert res.status_code == 403
-    assert "Only organization admins are permitted to update mobile number fields" in res.json()["detail"]
+    assert "Only admins of the system are permitted to update mobile number fields" in res.json()["detail"]
 
     # Verify no partial update
     await db_session.refresh(lead)
@@ -2542,7 +2481,7 @@ async def test_status_lifecycle_commit_failure_rolls_back_status_and_activity(cl
     # Patch commit to simulate a database failure
     with patch.object(AsyncSession, "commit", side_effect=Exception("Simulated commit error")):
         res = await client.patch(
-            f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+            f"/api/v1/leads/{lead.id}",
             json={"status": "Interested"},
             headers=auth_header(owner),
         )
@@ -2587,7 +2526,7 @@ async def test_followup_upcoming_results(client: AsyncClient, db_session: AsyncS
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(owner),
     )
@@ -2618,7 +2557,7 @@ async def test_followup_overdue_results(client: AsyncClient, db_session: AsyncSe
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "overdue"},
         headers=auth_header(owner),
     )
@@ -2647,7 +2586,7 @@ async def test_followup_no_date_leads_and_all_state_query(client: AsyncClient, d
 
     # 1. Explicit follow_up_status='all'
     res_all = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "all"},
         headers=auth_header(owner),
     )
@@ -2656,7 +2595,7 @@ async def test_followup_no_date_leads_and_all_state_query(client: AsyncClient, d
 
     # 2. Omitted follow_up_status (default)
     res_default = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(owner),
     )
     assert res_default.status_code == 200
@@ -2684,7 +2623,7 @@ async def test_followup_exact_boundary_conditions(client: AsyncClient, db_sessio
         mock_dt.fromisoformat = datetime.fromisoformat
 
         res_up = await client.get(
-            f"/api/v1/organizations/{org.id}/leads",
+            "/api/v1/leads",
             params={"follow_up_status": "upcoming"},
             headers=auth_header(owner),
         )
@@ -2692,7 +2631,7 @@ async def test_followup_exact_boundary_conditions(client: AsyncClient, db_sessio
         assert res_up.json()["total"] == 1
 
         res_od = await client.get(
-            f"/api/v1/organizations/{org.id}/leads",
+            "/api/v1/leads",
             params={"follow_up_status": "overdue"},
             headers=auth_header(owner),
         )
@@ -2701,7 +2640,7 @@ async def test_followup_exact_boundary_conditions(client: AsyncClient, db_sessio
 
     # Range boundary inclusion: start_date == ref_time and end_date == ref_time
     res_range = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "start_date": ref_time.isoformat(),
             "end_date": ref_time.isoformat(),
@@ -2733,7 +2672,7 @@ async def test_followup_start_and_end_date_filtering(client: AsyncClient, db_ses
 
     # 1. Closed window [t2, t3]
     res_window = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "start_date": datetime(2026, 12, 2, 0, 0, 0, tzinfo=timezone.utc).isoformat(),
             "end_date": datetime(2026, 12, 4, 0, 0, 0, tzinfo=timezone.utc).isoformat(),
@@ -2747,7 +2686,7 @@ async def test_followup_start_and_end_date_filtering(client: AsyncClient, db_ses
 
     # 2. Lower bound only (>= t2)
     res_lower = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"start_date": t2.isoformat()},
         headers=auth_header(owner),
     )
@@ -2756,7 +2695,7 @@ async def test_followup_start_and_end_date_filtering(client: AsyncClient, db_ses
 
     # 3. Upper bound only (<= t2)
     res_upper = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"end_date": t2.isoformat()},
         headers=auth_header(owner),
     )
@@ -2773,7 +2712,7 @@ async def test_followup_naive_datetime_rejected_with_422(client: AsyncClient, db
 
     # Naive start_date
     res_start = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"start_date": "2026-10-24T12:00:00"},
         headers=auth_header(owner),
     )
@@ -2782,7 +2721,7 @@ async def test_followup_naive_datetime_rejected_with_422(client: AsyncClient, db
 
     # Naive end_date
     res_end = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"end_date": "2026-10-24T12:00:00"},
         headers=auth_header(owner),
     )
@@ -2804,7 +2743,7 @@ async def test_followup_aware_datetime_normalized_consistently(client: AsyncClie
 
     # Query with +05:30 offset matching 12:00:00 UTC (17:30:00 +05:30)
     res_match = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "start_date": "2026-12-10T17:30:00+05:30",
             "end_date": "2026-12-10T17:30:00+05:30",
@@ -2816,7 +2755,7 @@ async def test_followup_aware_datetime_normalized_consistently(client: AsyncClie
 
     # Query with +05:30 offset after the target (17:31:00 +05:30) -> excluded
     res_miss = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"start_date": "2026-12-10T17:31:00+05:30"},
         headers=auth_header(owner),
     )
@@ -2832,7 +2771,7 @@ async def test_followup_start_later_than_end_rejected(client: AsyncClient, db_se
     await add_membership(db_session, org, owner)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "start_date": "2026-12-10T15:00:00Z",
             "end_date": "2026-12-10T10:00:00Z",
@@ -2850,7 +2789,7 @@ async def test_followup_invalid_status_rejected_with_422(client: AsyncClient, db
     await add_membership(db_session, org, owner)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "unrecognized_state"},
         headers=auth_header(owner),
     )
@@ -2859,9 +2798,8 @@ async def test_followup_invalid_status_rejected_with_422(client: AsyncClient, db
 
 @pytest.mark.asyncio
 async def test_followup_authorization_and_visibility_matrix(client: AsyncClient, db_session: AsyncSession):
-    """Admin, owner, and shared (VIEW/EDIT) members see follow-ups; unrelated members and cross-org users cannot."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+    """Admin, owner, and shared (VIEW/EDIT) members see follow-ups; unrelated members see 0; suspended/unassigned get 403."""
+    org = await create_organization(db_session, "System")
 
     admin = await create_user(db_session, "Admin User")
     owner = await create_user(db_session, "Owner User")
@@ -2869,35 +2807,30 @@ async def test_followup_authorization_and_visibility_matrix(client: AsyncClient,
     viewer = await create_user(db_session, "Viewer User")
     unrelated = await create_user(db_session, "Unrelated User")
     suspended = await create_user(db_session, "Suspended User")
-    cross_user = await create_user(db_session, "Cross Org User")
+    unassigned = await create_user(db_session, "Unassigned User")
 
-    await add_membership(db_session, org1, admin, role=OrgRole.ADMIN.value)
-    await add_membership(db_session, org1, owner, role=OrgRole.MEMBER.value)
-    await add_membership(db_session, org1, editor, role=OrgRole.MEMBER.value)
-    await add_membership(db_session, org1, viewer, role=OrgRole.MEMBER.value)
-    await add_membership(db_session, org1, unrelated, role=OrgRole.MEMBER.value)
-    await add_membership(db_session, org1, suspended, role=OrgRole.MEMBER.value, status=MembershipStatus.SUSPENDED.value)
-    await add_membership(db_session, org2, cross_user, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, admin, role=OrgRole.ADMIN.value)
+    await add_membership(db_session, org, owner, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, editor, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, viewer, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, unrelated, role=OrgRole.MEMBER.value)
+    await add_membership(db_session, org, suspended, role=OrgRole.MEMBER.value, status=MembershipStatus.SUSPENDED.value)
 
     now = datetime.now(timezone.utc)
-    lead1 = await create_db_lead(db_session, org1, owner, first_name="LeadOwnerOnly")
+    lead1 = await create_db_lead(db_session, org, owner, first_name="LeadOwnerOnly")
     lead1.next_follow_up = now + timedelta(days=2)
-    lead2 = await create_db_lead(db_session, org1, owner, first_name="LeadSharedEdit")
+    lead2 = await create_db_lead(db_session, org, owner, first_name="LeadSharedEdit")
     lead2.next_follow_up = now + timedelta(days=3)
-    lead3 = await create_db_lead(db_session, org1, owner, first_name="LeadSharedView")
+    lead3 = await create_db_lead(db_session, org, owner, first_name="LeadSharedView")
     lead3.next_follow_up = now + timedelta(days=4)
-
-    # Cross-org lead
-    cross_lead = await create_db_lead(db_session, org2, cross_user, first_name="CrossOrgLead")
-    cross_lead.next_follow_up = now + timedelta(days=2)
 
     db_session.add(LeadAccess(lead_id=lead2.id, user_id=editor.id, permission=LeadPermission.EDIT.value))
     db_session.add(LeadAccess(lead_id=lead3.id, user_id=viewer.id, permission=LeadPermission.VIEW.value))
     await db_session.commit()
 
-    # 1. Admin sees all 3 org1 leads, excludes org2
+    # 1. Admin sees all 3 system leads
     res_admin = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(admin),
     )
@@ -2906,7 +2839,7 @@ async def test_followup_authorization_and_visibility_matrix(client: AsyncClient,
 
     # 2. Owner sees all 3 owned leads
     res_owner = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(owner),
     )
@@ -2915,7 +2848,7 @@ async def test_followup_authorization_and_visibility_matrix(client: AsyncClient,
 
     # 3. Editor sees only lead2
     res_editor = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(editor),
     )
@@ -2926,7 +2859,7 @@ async def test_followup_authorization_and_visibility_matrix(client: AsyncClient,
 
     # 4. Viewer sees only lead3
     res_viewer = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(viewer),
     )
@@ -2937,28 +2870,28 @@ async def test_followup_authorization_and_visibility_matrix(client: AsyncClient,
 
     # 5. Unrelated member sees 0 leads
     res_unrelated = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(unrelated),
     )
     assert res_unrelated.status_code == 200
     assert res_unrelated.json()["total"] == 0
 
-    # 6. Suspended member receives 404
+    # 6. Suspended user receives 403
     res_suspended = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
         headers=auth_header(suspended),
     )
-    assert res_suspended.status_code == 404
+    assert res_suspended.status_code == 403
 
-    # 7. Cross-org user receives 404
-    res_cross = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+    # 7. Unassigned user receives 403
+    res_unassigned = await client.get(
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming"},
-        headers=auth_header(cross_user),
+        headers=auth_header(unassigned),
     )
-    assert res_cross.status_code == 404
+    assert res_unassigned.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -2976,7 +2909,7 @@ async def test_followup_pagination_and_deterministic_ordering_and_count(client: 
 
     # Page 1 (size 2) -> total=5, items=2
     res_p1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming", "page": 1, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -2988,7 +2921,7 @@ async def test_followup_pagination_and_deterministic_ordering_and_count(client: 
 
     # Page 2 (size 2) -> total=5, items=2
     res_p2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming", "page": 2, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -3000,7 +2933,7 @@ async def test_followup_pagination_and_deterministic_ordering_and_count(client: 
 
     # Page 3 (size 2) -> total=5, items=1
     res_p3 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"follow_up_status": "upcoming", "page": 3, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -3063,7 +2996,7 @@ async def test_search_across_multiple_fields(client: AsyncClient, db_session: As
 
     for term, expected_lead_id in test_queries:
         res = await client.get(
-            f"/api/v1/organizations/{org.id}/leads",
+            "/api/v1/leads",
             params={"search": term},
             headers=auth_header(owner),
         )
@@ -3085,7 +3018,7 @@ async def test_search_whitespace_handling(client: AsyncClient, db_session: Async
 
     # 1. Surrounding whitespace trimmed
     res_trimmed = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "   Alice   "},
         headers=auth_header(owner),
     )
@@ -3095,7 +3028,7 @@ async def test_search_whitespace_handling(client: AsyncClient, db_session: Async
 
     # 2. Whitespace-only search ignored (returns both)
     res_ws_only = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "     "},
         headers=auth_header(owner),
     )
@@ -3104,7 +3037,7 @@ async def test_search_whitespace_handling(client: AsyncClient, db_session: Async
 
     # 3. Empty search ignored
     res_empty = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": ""},
         headers=auth_header(owner),
     )
@@ -3135,7 +3068,7 @@ async def test_search_wildcard_escaping(client: AsyncClient, db_session: AsyncSe
 
     # Search with %
     res_pct = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "100%"},
         headers=auth_header(owner),
     )
@@ -3146,7 +3079,7 @@ async def test_search_wildcard_escaping(client: AsyncClient, db_session: AsyncSe
 
     # Search with _
     res_under = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "john_doe"},
         headers=auth_header(owner),
     )
@@ -3183,7 +3116,7 @@ async def test_search_special_characters_backslash_quotes_and_case_insensitivity
 
     # 1. Search with literal backslash (exact and case-insensitive)
     res_slash = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "AC\\DC"},
         headers=auth_header(owner),
     )
@@ -3193,7 +3126,7 @@ async def test_search_special_characters_backslash_quotes_and_case_insensitivity
     assert items_slash[0]["id"] == str(l_slash.id)
 
     res_slash_lower = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "ac\\dc"},
         headers=auth_header(owner),
     )
@@ -3203,7 +3136,7 @@ async def test_search_special_characters_backslash_quotes_and_case_insensitivity
 
     # 2. Search with single quote
     res_quote = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "O'Connor"},
         headers=auth_header(owner),
     )
@@ -3214,7 +3147,7 @@ async def test_search_special_characters_backslash_quotes_and_case_insensitivity
 
     # 3. Search with double quote (case-insensitive substring)
     res_dquote = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": '"ai"'},
         headers=auth_header(owner),
     )
@@ -3236,7 +3169,7 @@ async def test_filter_status_and_rejection_of_invalid(client: AsyncClient, db_se
     await create_db_lead(db_session, org, owner, first_name="L3", status=LeadStatus.ENROLLED.value)
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"status": "Interested"},
         headers=auth_header(owner),
     )
@@ -3248,7 +3181,7 @@ async def test_filter_status_and_rejection_of_invalid(client: AsyncClient, db_se
 
     # Invalid status returns 422
     res_invalid = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"status": "NonexistentStatus"},
         headers=auth_header(owner),
     )
@@ -3272,7 +3205,7 @@ async def test_filter_owner_id_and_visibility_boundaries(client: AsyncClient, db
 
     # 1. Admin filters by member_a
     res_admin = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"owner_id": str(member_a.id)},
         headers=auth_header(admin),
     )
@@ -3282,7 +3215,7 @@ async def test_filter_owner_id_and_visibility_boundaries(client: AsyncClient, db
 
     # 2. Member A filters by member_b (no grant yet -> 0 results)
     res_ma_mb = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"owner_id": str(member_b.id)},
         headers=auth_header(member_a),
     )
@@ -3295,7 +3228,7 @@ async def test_filter_owner_id_and_visibility_boundaries(client: AsyncClient, db
 
     # Now Member A filters by member_b -> sees lead_b!
     res_ma_mb_shared = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"owner_id": str(member_b.id)},
         headers=auth_header(member_a),
     )
@@ -3324,7 +3257,7 @@ async def test_filter_source_course_company(client: AsyncClient, db_session: Asy
 
     # source (case-insensitive exact)
     res_src = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"source": "facebook campaign"},
         headers=auth_header(owner),
     )
@@ -3334,7 +3267,7 @@ async def test_filter_source_course_company(client: AsyncClient, db_session: Asy
 
     # source_project alias
     res_src_alias = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"source_project": "GOOGLE ADS"},
         headers=auth_header(owner),
     )
@@ -3344,7 +3277,7 @@ async def test_filter_source_course_company(client: AsyncClient, db_session: Asy
 
     # partial source must NOT match (exact match required)
     res_src_partial = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"source": "Facebook"},
         headers=auth_header(owner),
     )
@@ -3353,7 +3286,7 @@ async def test_filter_source_course_company(client: AsyncClient, db_session: Asy
 
     # course
     res_course = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"course": "data science"},
         headers=auth_header(owner),
     )
@@ -3363,7 +3296,7 @@ async def test_filter_source_course_company(client: AsyncClient, db_session: Asy
 
     # company
     res_company = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"company": "harvard business school"},
         headers=auth_header(owner),
     )
@@ -3373,7 +3306,7 @@ async def test_filter_source_course_company(client: AsyncClient, db_session: Asy
 
     # company_institute alias
     res_comp_alias = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"company_institute": "STANFORD UNIVERSITY"},
         headers=auth_header(owner),
     )
@@ -3405,14 +3338,14 @@ async def test_sorting_by_all_fields_asc_and_desc(client: AsyncClient, db_sessio
 
     # 1. first_name asc -> Alice, Charlie; desc -> Charlie, Alice
     res_fn_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "first_name", "sort_order": "asc"},
         headers=auth_header(owner),
     )
     assert [item["first_name"] for item in res_fn_asc.json()["items"]] == ["Alice", "Charlie"]
 
     res_fn_desc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "first_name", "sort_order": "desc"},
         headers=auth_header(owner),
     )
@@ -3420,7 +3353,7 @@ async def test_sorting_by_all_fields_asc_and_desc(client: AsyncClient, db_sessio
 
     # 2. last_name asc -> Adams (Charlie), Baker (Alice)
     res_ln_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "last_name", "sort_order": "asc"},
         headers=auth_header(owner),
     )
@@ -3428,7 +3361,7 @@ async def test_sorting_by_all_fields_asc_and_desc(client: AsyncClient, db_sessio
 
     # 3. created_at asc -> l1 (3h ago), l2 (1h ago)
     res_ca_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "created_at", "sort_order": "asc"},
         headers=auth_header(owner),
     )
@@ -3436,7 +3369,7 @@ async def test_sorting_by_all_fields_asc_and_desc(client: AsyncClient, db_sessio
 
     # 4. updated_at asc -> l2 (3h ago), l1 (1h ago)
     res_ua_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "updated_at", "sort_order": "asc"},
         headers=auth_header(owner),
     )
@@ -3444,7 +3377,7 @@ async def test_sorting_by_all_fields_asc_and_desc(client: AsyncClient, db_sessio
 
     # 5. status asc -> Interested (Charlie), New Leads (Alice)
     res_st_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "status", "sort_order": "asc"},
         headers=auth_header(owner),
     )
@@ -3460,7 +3393,7 @@ async def test_sorting_invalid_parameters_rejected_422(client: AsyncClient, db_s
 
     # Invalid sort_by
     res_inv_col = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "password_hash"},
         headers=auth_header(owner),
     )
@@ -3468,7 +3401,7 @@ async def test_sorting_invalid_parameters_rejected_422(client: AsyncClient, db_s
 
     # Invalid sort_order
     res_inv_ord = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_order": "diagonal"},
         headers=auth_header(owner),
     )
@@ -3487,7 +3420,7 @@ async def test_deterministic_pagination_with_tied_values(client: AsyncClient, db
         await create_db_lead(db_session, org, owner, first_name="SameName")
 
     res_p1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "first_name", "sort_order": "asc", "page": 1, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -3496,7 +3429,7 @@ async def test_deterministic_pagination_with_tied_values(client: AsyncClient, db
     assert len(p1_ids) == 2
 
     res_p2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "first_name", "sort_order": "asc", "page": 2, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -3529,7 +3462,7 @@ async def test_null_followup_date_sorting(client: AsyncClient, db_session: Async
 
     # 1. Ascending: Early, Late, NoFollowup (NULL last)
     res_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "next_follow_up", "sort_order": "asc"},
         headers=auth_header(owner),
     )
@@ -3539,7 +3472,7 @@ async def test_null_followup_date_sorting(client: AsyncClient, db_session: Async
 
     # 2. Descending: Late, Early, NoFollowup (NULL last)
     res_desc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"sort_by": "next_follow_up", "sort_order": "desc"},
         headers=auth_header(owner),
     )
@@ -3575,7 +3508,7 @@ async def test_search_and_filter_combinations_with_followup_status(client: Async
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "search": "dev",
             "status": "Interested",
@@ -3618,7 +3551,7 @@ async def test_search_and_filter_visibility_matrix(client: AsyncClient, db_sessi
 
     # 1. Admin sees all 4
     res_admin = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "SpecialLead"},
         headers=auth_header(admin),
     )
@@ -3626,7 +3559,7 @@ async def test_search_and_filter_visibility_matrix(client: AsyncClient, db_sessi
 
     # 2. Owner sees all 4 (they own them)
     res_owner = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "SpecialLead"},
         headers=auth_header(owner),
     )
@@ -3634,7 +3567,7 @@ async def test_search_and_filter_visibility_matrix(client: AsyncClient, db_sessi
 
     # 3. Editor sees only edit-shared lead
     res_editor = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "SpecialLead"},
         headers=auth_header(editor),
     )
@@ -3643,7 +3576,7 @@ async def test_search_and_filter_visibility_matrix(client: AsyncClient, db_sessi
 
     # 4. Viewer sees only view-shared lead
     res_viewer = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "SpecialLead"},
         headers=auth_header(viewer),
     )
@@ -3652,7 +3585,7 @@ async def test_search_and_filter_visibility_matrix(client: AsyncClient, db_sessi
 
     # 5. Unrelated sees 0
     res_unrelated = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "SpecialLead"},
         headers=auth_header(unrelated),
     )
@@ -3660,35 +3593,32 @@ async def test_search_and_filter_visibility_matrix(client: AsyncClient, db_sessi
 
 
 @pytest.mark.asyncio
-async def test_search_and_filter_cross_organization_isolation(client: AsyncClient, db_session: AsyncSession):
-    """Search and filters never return leads from a different organization."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+async def test_search_and_filter_member_visibility_isolation(client: AsyncClient, db_session: AsyncSession):
+    """Search and filters only return leads visible to the caller."""
+    org = await create_organization(db_session, "System")
 
     user1 = await create_user(db_session, "User 1")
     user2 = await create_user(db_session, "User 2")
 
-    await add_membership(db_session, org1, user1)
-    await add_membership(db_session, org2, user2)
+    await add_membership(db_session, org, user1)
+    await add_membership(db_session, org, user2)
 
-    # Same search keyword and course in both orgs
-    l_org1 = await create_db_lead(db_session, org1, user1, first_name="IdenticalLead")
-    l_org1.course = "Robotics"
+    l_user1 = await create_db_lead(db_session, org, user1, first_name="IdenticalLead")
+    l_user1.course = "Robotics"
 
-    l_org2 = await create_db_lead(db_session, org2, user2, first_name="IdenticalLead")
-    l_org2.course = "Robotics"
+    l_user2 = await create_db_lead(db_session, org, user2, first_name="IdenticalLead")
+    l_user2.course = "Robotics"
     await db_session.commit()
 
     res = await client.get(
-        f"/api/v1/organizations/{org1.id}/leads",
+        "/api/v1/leads",
         params={"search": "IdenticalLead", "course": "robotics"},
         headers=auth_header(user1),
     )
     assert res.status_code == 200
     data = res.json()
     assert data["total"] == 1
-    assert data["items"][0]["id"] == str(l_org1.id)
-    assert data["items"][0]["organization_id"] == str(org1.id)
+    assert data["items"][0]["id"] == str(l_user1.id)
 
 
 @pytest.mark.asyncio
@@ -3718,7 +3648,7 @@ async def test_search_filter_pagination_and_count_consistency(client: AsyncClien
 
     # Page 1 (size 2)
     res_p1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "search": "FilterTarget",
             "status": "Interested",
@@ -3736,7 +3666,7 @@ async def test_search_filter_pagination_and_count_consistency(client: AsyncClien
 
     # Page 2 (size 2)
     res_p2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "search": "FilterTarget",
             "status": "Interested",
@@ -3754,7 +3684,7 @@ async def test_search_filter_pagination_and_count_consistency(client: AsyncClien
 
     # Page 3 (size 2)
     res_p3 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "search": "FilterTarget",
             "status": "Interested",
@@ -3789,7 +3719,7 @@ async def test_owner_and_admin_archive_and_restore(client: AsyncClient, db_sessi
 
     # 1. Owner archives lead1 via POST
     res_own_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead1.id}/archive",
+        f"/api/v1/leads/{lead1.id}/archive",
         headers=auth_header(owner),
     )
     assert res_own_arch.status_code == 200
@@ -3797,7 +3727,7 @@ async def test_owner_and_admin_archive_and_restore(client: AsyncClient, db_sessi
 
     # 2. Owner restores lead1 via PATCH
     res_own_rest = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead1.id}/restore",
+        f"/api/v1/leads/{lead1.id}/restore",
         headers=auth_header(owner),
     )
     assert res_own_rest.status_code == 200
@@ -3805,7 +3735,7 @@ async def test_owner_and_admin_archive_and_restore(client: AsyncClient, db_sessi
 
     # 3. Admin archives lead2 (owned by owner) via POST
     res_adm_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead2.id}/archive",
+        f"/api/v1/leads/{lead2.id}/archive",
         headers=auth_header(admin),
     )
     assert res_adm_arch.status_code == 200
@@ -3813,7 +3743,7 @@ async def test_owner_and_admin_archive_and_restore(client: AsyncClient, db_sessi
 
     # 4. Admin restores lead2 via PATCH
     res_adm_rest = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead2.id}/restore",
+        f"/api/v1/leads/{lead2.id}/restore",
         headers=auth_header(admin),
     )
     assert res_adm_rest.status_code == 200
@@ -3841,100 +3771,98 @@ async def test_archive_restore_forbidden_for_edit_and_view_and_unrelated(client:
 
     # 1. Editor cannot archive or restore
     res_ed_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(editor),
     )
     assert res_ed_arch.status_code == 403
 
     res_ed_rest = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(editor),
     )
     assert res_ed_rest.status_code == 403
 
     # 2. Viewer cannot archive or restore
     res_vw_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(viewer),
     )
     assert res_vw_arch.status_code == 403
 
     res_vw_rest = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(viewer),
     )
     assert res_vw_rest.status_code == 403
 
     # 3. Unrelated member cannot archive or restore
     res_un_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(unrelated),
     )
     assert res_un_arch.status_code == 403
 
     res_un_rest = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(unrelated),
     )
     assert res_un_rest.status_code == 403
 
 
 @pytest.mark.asyncio
-async def test_archive_restore_cross_org_and_inactive_and_suspended(client: AsyncClient, db_session: AsyncSession):
-    """Cross-org returns 404; suspended membership returns 404; inactive user returns 401."""
-    org1 = await create_organization(db_session, "Org 1")
-    org2 = await create_organization(db_session, "Org 2")
+async def test_archive_restore_unassigned_and_inactive_and_suspended(client: AsyncClient, db_session: AsyncSession):
+    """Unassigned returns 403; suspended returns 403; inactive user returns 401."""
+    org = await create_organization(db_session, "System")
 
     owner = await create_user(db_session, "Owner User")
-    cross_user = await create_user(db_session, "Cross User")
+    unassigned = await create_user(db_session, "Unassigned User")
     suspended = await create_user(db_session, "Suspended User")
     inactive = await create_user(db_session, "Inactive User", is_active=False)
 
-    await add_membership(db_session, org1, owner)
-    await add_membership(db_session, org2, cross_user)
-    await add_membership(db_session, org1, suspended, status=MembershipStatus.SUSPENDED.value)
-    await add_membership(db_session, org1, inactive)
+    await add_membership(db_session, org, owner)
+    await add_membership(db_session, org, suspended, status=MembershipStatus.SUSPENDED.value)
+    await add_membership(db_session, org, inactive)
 
-    lead = await create_db_lead(db_session, org1, owner, first_name="TargetLead")
+    lead = await create_db_lead(db_session, org, owner, first_name="TargetLead")
 
-    # Cross-org user attempting to archive -> 404
-    res_cross = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/archive",
-        headers=auth_header(cross_user),
+    # Unassigned user attempting to archive -> 403
+    res_unassigned = await client.post(
+        f"/api/v1/leads/{lead.id}/archive",
+        headers=auth_header(unassigned),
     )
-    assert res_cross.status_code == 404
+    assert res_unassigned.status_code == 403
 
-    # Cross-org user attempting to restore -> 404
-    res_cross_rest = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/restore",
-        headers=auth_header(cross_user),
+    # Unassigned user attempting to restore -> 403
+    res_unassigned_rest = await client.post(
+        f"/api/v1/leads/{lead.id}/restore",
+        headers=auth_header(unassigned),
     )
-    assert res_cross_rest.status_code == 404
+    assert res_unassigned_rest.status_code == 403
 
-    # Suspended member attempting to archive -> 404
+    # Suspended user attempting to archive -> 403
     res_susp = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(suspended),
     )
-    assert res_susp.status_code == 404
+    assert res_susp.status_code == 403
 
-    # Suspended member attempting to restore -> 404
+    # Suspended user attempting to restore -> 403
     res_susp_rest = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(suspended),
     )
-    assert res_susp_rest.status_code == 404
+    assert res_susp_rest.status_code == 403
 
     # Inactive user attempting to archive -> 401
     res_inact = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(inactive),
     )
     assert res_inact.status_code == 401
 
     # Inactive user attempting to restore -> 401
     res_inact_rest = await client.post(
-        f"/api/v1/organizations/{org1.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(inactive),
     )
     assert res_inact_rest.status_code == 401
@@ -3953,14 +3881,14 @@ async def test_active_listings_exclude_archived_and_archived_listings_include_on
 
     # Archive l_archived
     res_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{l_archived.id}/archive",
+        f"/api/v1/leads/{l_archived.id}/archive",
         headers=auth_header(owner),
     )
     assert res_arch.status_code == 200
 
     # 1. Normal active listing (archived=False by default)
     res_active = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(owner),
     )
     assert res_active.status_code == 200
@@ -3973,7 +3901,7 @@ async def test_active_listings_exclude_archived_and_archived_listings_include_on
 
     # 2. Archived query via query parameter ?archived=true
     res_arch_param = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"archived": "true"},
         headers=auth_header(owner),
     )
@@ -3985,7 +3913,7 @@ async def test_active_listings_exclude_archived_and_archived_listings_include_on
 
     # 3. Archived listing via dedicated route /archived
     res_arch_route = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/archived",
+        "/api/v1/leads/archived",
         headers=auth_header(owner),
     )
     assert res_arch_route.status_code == 200
@@ -3995,13 +3923,13 @@ async def test_active_listings_exclude_archived_and_archived_listings_include_on
 
     # 4. Restoration returns lead to normal active listing
     res_rest = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{l_archived.id}/restore",
+        f"/api/v1/leads/{l_archived.id}/restore",
         headers=auth_header(owner),
     )
     assert res_rest.status_code == 200
 
     res_active_after = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         headers=auth_header(owner),
     )
     assert res_active_after.json()["total"] == 3
@@ -4029,7 +3957,7 @@ async def test_archived_counts_and_pagination_consistency(client: AsyncClient, d
 
     # Active page 1 (size 2) -> total=5, items=2
     res_act1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"page": 1, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -4038,7 +3966,7 @@ async def test_archived_counts_and_pagination_consistency(client: AsyncClient, d
 
     # Archived page 1 (size 2) -> total=4, items=2
     res_arc1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"archived": "true", "page": 1, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -4047,7 +3975,7 @@ async def test_archived_counts_and_pagination_consistency(client: AsyncClient, d
 
     # Archived page 2 (size 2) -> total=4, items=2
     res_arc2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"archived": "true", "page": 2, "page_size": 2},
         headers=auth_header(owner),
     )
@@ -4078,7 +4006,7 @@ async def test_search_filters_and_followup_respect_archive_state(client: AsyncCl
 
     # Query active list with search & filters
     res_act = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "search": "TargetLead",
             "status": "Interested",
@@ -4093,7 +4021,7 @@ async def test_search_filters_and_followup_respect_archive_state(client: AsyncCl
 
     # Query archived list with identical search & filters
     res_arc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={
             "archived": "true",
             "search": "TargetLead",
@@ -4127,7 +4055,7 @@ async def test_ownership_sharing_and_detail_retrieval_preserved_across_archive(c
 
     # Archive the lead
     res_arch = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(owner),
     )
     assert res_arch.status_code == 200
@@ -4142,27 +4070,27 @@ async def test_ownership_sharing_and_detail_retrieval_preserved_across_archive(c
 
     # Verify detail retrieval GET /{lead_id} remains compatible for Owner, Editor, Viewer
     res_own_get = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(owner),
     )
     assert res_own_get.status_code == 200
     assert res_own_get.json()["archived_at"] is not None
 
     res_ed_get = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(editor),
     )
     assert res_ed_get.status_code == 200
 
     res_vw_get = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         headers=auth_header(viewer),
     )
     assert res_vw_get.status_code == 200
 
     # Restore the lead
     res_rest = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(owner),
     )
     assert res_rest.status_code == 200
@@ -4189,7 +4117,7 @@ async def test_archive_restore_activity_logging_and_idempotency(client: AsyncCli
 
     # 1. First archive -> 200, activity logged
     res1 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(owner),
     )
     assert res1.status_code == 200
@@ -4202,7 +4130,7 @@ async def test_archive_restore_activity_logging_and_idempotency(client: AsyncCli
 
     # 2. Second archive (redundant) -> 200, no duplicate activity logged
     res2 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(owner),
     )
     assert res2.status_code == 200
@@ -4211,7 +4139,7 @@ async def test_archive_restore_activity_logging_and_idempotency(client: AsyncCli
 
     # 3. First restore -> 200, activity logged
     res3 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(owner),
     )
     assert res3.status_code == 200
@@ -4224,7 +4152,7 @@ async def test_archive_restore_activity_logging_and_idempotency(client: AsyncCli
 
     # 4. Second restore (redundant) -> 200, no duplicate activity logged
     res4 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/restore",
+        f"/api/v1/leads/{lead.id}/restore",
         headers=auth_header(owner),
     )
     assert res4.status_code == 200
@@ -4247,7 +4175,7 @@ async def test_archive_restore_transaction_failure_rollback(client: AsyncClient,
     # 1. Archive transaction failure
     with patch.object(AsyncSession, "commit", side_effect=Exception("Simulated commit error")):
         res_arch = await client.post(
-            f"/api/v1/organizations/{org_id}/leads/{lead_id}/archive",
+            f"/api/v1/leads/{lead_id}/archive",
             headers=headers,
         )
         assert res_arch.status_code == 500
@@ -4260,7 +4188,7 @@ async def test_archive_restore_transaction_failure_rollback(client: AsyncClient,
 
     # Now archive it successfully
     res_arch_ok = await client.post(
-        f"/api/v1/organizations/{org_id}/leads/{lead_id}/archive",
+        f"/api/v1/leads/{lead_id}/archive",
         headers=headers,
     )
     assert res_arch_ok.status_code == 200
@@ -4270,7 +4198,7 @@ async def test_archive_restore_transaction_failure_rollback(client: AsyncClient,
     # 2. Restore transaction failure
     with patch.object(AsyncSession, "commit", side_effect=Exception("Simulated commit error")):
         res_rest = await client.post(
-            f"/api/v1/organizations/{org_id}/leads/{lead_id}/restore",
+            f"/api/v1/leads/{lead_id}/restore",
             headers=headers,
         )
         assert res_rest.status_code == 500
@@ -4296,7 +4224,7 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 
     # Member1 creates a Working Professional lead with custom service type
     res1 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "Riya",
             "phone_1": "+919800000001",
@@ -4316,7 +4244,7 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 
     # Member2 creates a Student lead with another service type
     res2 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "Arjun",
             "phone_1": "+919800000002",
@@ -4332,14 +4260,14 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 
     # Admin sees all distinct sorted service types; Member1 sees only their visible lead's service types
     res_admin_svcs = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/service-types",
+        "/api/v1/leads/service-types",
         headers=auth_header(admin),
     )
     assert res_admin_svcs.status_code == 200
     assert res_admin_svcs.json() == ["Abroad Admissions", "Executive MBA Advisory"]
 
     res_m1_svcs = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/service-types",
+        "/api/v1/leads/service-types",
         headers=auth_header(member1),
     )
     assert res_m1_svcs.status_code == 200
@@ -4347,7 +4275,7 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 
     # Search matches role and service_type
     res_search = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "Senior Analyst"},
         headers=auth_header(admin),
     )
@@ -4356,7 +4284,7 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 
     # Switching occupation to Housewife clears role/company via PATCH
     res_patch = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead1['id']}",
+        f"/api/v1/leads/{lead1['id']}",
         json={
             "occupation": "Housewife",
             "company_institute": None,
@@ -4375,14 +4303,12 @@ async def test_occupation_role_service_type_and_suggestions_endpoint(client: Asy
 @pytest.mark.asyncio
 async def test_sequential_lead_code_generation_and_search(client: AsyncClient, db_session: AsyncSession):
     """Created leads receive sequential LD0001..LD9999, expanding to 5+ digits past 9999."""
-    org = await create_organization(db_session, "Sequential Code Org")
-    other_org = await create_organization(db_session, "Second Org")
+    org = await create_organization(db_session, "Sequential Code System")
     admin = await create_user(db_session, "Admin User")
     await add_membership(db_session, org, admin, role="ADMIN")
-    await add_membership(db_session, other_org, admin, role="ADMIN")
 
     r1 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Alpha", "phone_1": "+919800001001"},
         headers=auth_header(admin),
     )
@@ -4391,22 +4317,13 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
     assert code1 == "LD0001"
 
     r2 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Beta", "phone_1": "+919800001002"},
         headers=auth_header(admin),
     )
     assert r2.status_code == 201
     code2 = r2.json()["lead_code"]
     assert code2 == "LD0002"
-
-    # Per-organization sequence starts independently at LD0001
-    r_other = await client.post(
-        f"/api/v1/organizations/{other_org.id}/leads",
-        json={"first_name": "Gamma", "phone_1": "+919800001003"},
-        headers=auth_header(admin),
-    )
-    assert r_other.status_code == 201
-    assert r_other.json()["lead_code"] == "LD0001"
 
     # Passing 9999 expands cleanly to 5 digits (LD10000) and stays numerically ordered afterward
     lead_9999 = Lead(
@@ -4423,7 +4340,7 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
     await db_session.commit()
 
     r_10000 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Rollover10000", "phone_1": "+919800010000"},
         headers=auth_header(admin),
     )
@@ -4431,7 +4348,7 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
     assert r_10000.json()["lead_code"] == "LD10000"
 
     r_10001 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Rollover10001", "phone_1": "+919800010001"},
         headers=auth_header(admin),
     )
@@ -4441,7 +4358,7 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
     # Exact prefix 'LD' or 'LD-' must NOT dump all leads
     for trivial_term in ("LD", "LD-"):
         s_trivial = await client.get(
-            f"/api/v1/organizations/{org.id}/leads",
+            "/api/v1/leads",
             params={"search": trivial_term},
             headers=auth_header(admin),
         )
@@ -4450,7 +4367,7 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
 
     # Search by full code (case-insensitive)
     s_full = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": code2.lower()},
         headers=auth_header(admin),
     )
@@ -4459,7 +4376,7 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
 
     # Search 5-digit code LD10000
     s_5digit = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": "ld10000"},
         headers=auth_header(admin),
     )
@@ -4468,7 +4385,7 @@ async def test_sequential_lead_code_generation_and_search(client: AsyncClient, d
 
     # Search by exact UUID primary key
     s_uuid = await client.get(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         params={"search": r1.json()["id"]},
         headers=auth_header(admin),
     )
@@ -4486,7 +4403,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
     await add_membership(db_session, org, other_member, role="MEMBER")
 
     create_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "Karan",
             "last_name": "Mehta",
@@ -4502,7 +4419,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
 
     # 1. Non-owner org member searches by phone (without dashes/spaces): gets ONLY name, lead_code, matched phone (NO email)
     res_phone = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/universal-search",
+        "/api/v1/leads/universal-search",
         params={"q": "9876543210"},
         headers=auth_header(other_member),
     )
@@ -4522,7 +4439,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
 
     # 2. Non-owner org member searches by email: gets ONLY name, lead_code, email (NO phone)
     res_email = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/universal-search",
+        "/api/v1/leads/universal-search",
         params={"q": "karan.mehta@example.com"},
         headers=auth_header(other_member),
     )
@@ -4541,7 +4458,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
 
     # 3. Searches by Lead ID: gets ONLY name & lead_code (NO phone and NO email; matched_value is None)
     res_id = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/universal-search",
+        "/api/v1/leads/universal-search",
         params={"q": lead_code},
         headers=auth_header(other_member),
     )
@@ -4561,7 +4478,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
     # 4. Name search, too-short phone, bare '@', and incomplete/dashed LD queries are rejected as too_broad
     for broad_q in ("Karan", "987", "@", "LD", "LD-", "LD000"):
         res_broad = await client.get(
-            f"/api/v1/organizations/{org.id}/leads/universal-search",
+            "/api/v1/leads/universal-search",
             params={"q": broad_q},
             headers=auth_header(other_member),
         )
@@ -4571,7 +4488,7 @@ async def test_universal_search_strict_field_isolation(client: AsyncClient, db_s
 
     # 5. Owner searching gets has_access=True
     res_owner = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/universal-search",
+        "/api/v1/leads/universal-search",
         params={"q": lead_code},
         headers=auth_header(owner),
     )
@@ -4589,7 +4506,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
     await add_membership(db_session, org, viewer, role="MEMBER")
 
     create_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "Sneha",
             "phone_1": "+919876540001",
@@ -4602,7 +4519,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
     # Share VIEW access with viewer
     share_res = await client.put(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/access/{viewer.id}",
+        f"/api/v1/leads/{lead_id}/access/{viewer.id}",
         json={"permission": "VIEW"},
         headers=auth_header(owner),
     )
@@ -4610,7 +4527,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
     # Initial service from lead creation is present
     list_res1 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services",
+        f"/api/v1/leads/{lead_id}/services",
         headers=auth_header(viewer),
     )
     assert list_res1.status_code == 200
@@ -4619,7 +4536,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
     # VIEW user cannot add a service/product
     forbidden_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services",
+        f"/api/v1/leads/{lead_id}/services",
         json={"service_name": "GRE Prep"},
         headers=auth_header(viewer),
     )
@@ -4627,7 +4544,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
     # Owner adds another service/product
     add_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services",
+        f"/api/v1/leads/{lead_id}/services",
         json={"service_name": "MBA Admissions Consulting"},
         headers=auth_header(owner),
     )
@@ -4637,7 +4554,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
     # Both services appear in history
     list_res2 = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services",
+        f"/api/v1/leads/{lead_id}/services",
         headers=auth_header(owner),
     )
     assert list_res2.status_code == 200
@@ -4647,7 +4564,7 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
     # Suggestions endpoint includes both services
     svc_types_res = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/service-types",
+        "/api/v1/leads/service-types",
         headers=auth_header(owner),
     )
     assert svc_types_res.status_code == 200
@@ -4656,19 +4573,19 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
     # VIEW user cannot remove a service/product
     added_service_id = add_res.json()["id"]
     del_forbidden = await client.delete(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services/{added_service_id}",
+        f"/api/v1/leads/{lead_id}/services/{added_service_id}",
         headers=auth_header(viewer),
     )
     assert del_forbidden.status_code == 403
 
     # Owner removes the newest service -> lead.service_type falls back to remaining service
     del_res = await client.delete(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services/{added_service_id}",
+        f"/api/v1/leads/{lead_id}/services/{added_service_id}",
         headers=auth_header(owner),
     )
     assert del_res.status_code == 200
     lead_after_del = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         headers=auth_header(owner),
     )
     assert lead_after_del.status_code == 200
@@ -4677,18 +4594,18 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
     # Archived lead blocks adding/removing services
     remaining_service_id = list_res1.json()["items"][0]["id"]
     arch_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/archive",
+        f"/api/v1/leads/{lead_id}/archive",
         headers=auth_header(owner),
     )
     assert arch_res.status_code == 200
     blocked_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services",
+        f"/api/v1/leads/{lead_id}/services",
         json={"service_name": "Visa Filing"},
         headers=auth_header(owner),
     )
     assert blocked_res.status_code == 400
     blocked_del = await client.delete(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}/services/{remaining_service_id}",
+        f"/api/v1/leads/{lead_id}/services/{remaining_service_id}",
         headers=auth_header(owner),
     )
     assert blocked_del.status_code == 400
@@ -4705,7 +4622,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 1. Non-admin cannot create a lead with status='Enrolled' or payment fields
     res_create_enroll_forbidden = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "BlockedCreate",
             "phone_1": "+919811110001",
@@ -4717,7 +4634,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
     assert res_create_enroll_forbidden.status_code == 403
 
     res_create_pay_forbidden = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "BlockedPaymentCreate",
             "phone_1": "+919811110002",
@@ -4730,7 +4647,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # Member creates a normal lead
     res_lead = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={"first_name": "Riya", "phone_1": "+919811110003", "status": "Interested"},
         headers=auth_header(member_owner),
     )
@@ -4739,15 +4656,15 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 2. Non-admin owner cannot update status to Enrolled or update payment fields
     res_patch_enroll_forbidden = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         json={"status": "Enrolled"},
         headers=auth_header(member_owner),
     )
     assert res_patch_enroll_forbidden.status_code == 403
-    assert "Only organization admins" in res_patch_enroll_forbidden.json()["detail"]
+    assert "Only admins of the system" in res_patch_enroll_forbidden.json()["detail"]
 
     res_patch_pay_forbidden = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         json={"payment_status": "FULL", "payment_paid_amount": 50000},
         headers=auth_header(member_owner),
     )
@@ -4755,7 +4672,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 3. Admin enrolling without payment_status gets 422
     res_missing_payment = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         json={"status": "Enrolled"},
         headers=auth_header(admin),
     )
@@ -4763,7 +4680,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 4. Admin enrolling with PARTIAL remaining <= 0 gets 422
     res_bad_partial = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         json={
             "status": "Enrolled",
             "payment_status": "PARTIAL",
@@ -4776,7 +4693,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 5. Admin enrolls lead with PARTIAL payment (Paid 15,000, Remaining 35,000)
     res_enroll_partial = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         json={
             "status": "Enrolled",
             "payment_status": "PARTIAL",
@@ -4796,7 +4713,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 6. Non-admin owner reading the lead still sees Enrolled status, but payment amounts are masked (None)
     res_owner_read = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         headers=auth_header(member_owner),
     )
     assert res_owner_read.status_code == 200
@@ -4809,7 +4726,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 7. Admin updates payment later to 100% complete (FULL)
     res_pay_full = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead_id}",
+        f"/api/v1/leads/{lead_id}",
         json={
             "payment_status": "FULL",
             "payment_paid_amount": 50000,
@@ -4826,7 +4743,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
 
     # 8. Admin can create a lead directly as Enrolled with FULL payment (optional paid amount)
     res_admin_direct = await client.post(
-        f"/api/v1/organizations/{org.id}/leads",
+        "/api/v1/leads",
         json={
             "first_name": "DirectEnroll",
             "phone_1": "+919811110004",
@@ -4853,4 +4770,204 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
         )
     ).scalars().all()
     assert len(acts) == 2
+
+
+async def test_training_corporate_service_type_and_courses_endpoint(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """Shared 87-course catalogue seeds once, admins add courses without duplicates, members cannot add courses, and Corporate stores service_name."""
+    org = await create_organization(db_session, "Training Corporate Org")
+    admin = await create_user(db_session, "Training Admin")
+    owner = await create_user(db_session, "Training Owner")
+    await add_membership(db_session, org, admin, role="ADMIN")
+    await add_membership(db_session, org, owner, role="MEMBER")
+
+    # 1. Shared catalogue starts with the 87 extracted AIQM programmes and is readable by members
+    owner_courses = await client.get("/api/v1/leads/courses", headers=auth_header(owner))
+    assert owner_courses.status_code == 200
+    initial_catalog = owner_courses.json()
+    assert len(initial_catalog) == 87
+    assert "Lean Six Sigma Black Belt" in initial_catalog
+    assert "Online Certified TQM Manager Course" in initial_catalog
+
+    # 2. Regular member cannot add a course to the catalogue or pass an unlisted Training course
+    member_add_forbidden = await client.post(
+        "/api/v1/leads/courses",
+        json={"name": "Member Invented Course"},
+        headers=auth_header(owner),
+    )
+    assert member_add_forbidden.status_code == 403
+
+    member_unlisted_lead = await client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Blocked",
+            "phone_1": "+919800001100",
+            "service_type": "Training",
+            "course": "Member Invented Course",
+        },
+        headers=auth_header(owner),
+    )
+    assert member_unlisted_lead.status_code == 403
+
+    # 3. Admin prevents duplicates (case/whitespace insensitive) and adds a new shared course
+    dup_res = await client.post(
+        "/api/v1/leads/courses",
+        json={"name": "  lean   six sigma black belt  "},
+        headers=auth_header(admin),
+    )
+    assert dup_res.status_code == 409
+
+    add_course_res = await client.post(
+        "/api/v1/leads/courses",
+        json={"name": "AI Reliability Engineering"},
+        headers=auth_header(admin),
+    )
+    assert add_course_res.status_code == 201
+    assert add_course_res.json()["name"] == "AI Reliability Engineering"
+
+    # Both admin and regular member now see 88 courses including the new course
+    owner_courses_after = await client.get("/api/v1/leads/courses", headers=auth_header(owner))
+    assert owner_courses_after.status_code == 200
+    assert len(owner_courses_after.json()) == 88
+    assert "AI Reliability Engineering" in owner_courses_after.json()
+
+    # 4. Member creates a Training lead selecting the shared course
+    res_tr = await client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Kiran",
+            "phone_1": "+919800001101",
+            "occupation": "Working Professional",
+            "service_type": "Training",
+            "course": "AI Reliability Engineering",
+        },
+        headers=auth_header(owner),
+    )
+    assert res_tr.status_code == 201
+    tr_body = res_tr.json()
+    assert tr_body["service_type"] == "Training"
+    assert tr_body["course"] == "AI Reliability Engineering"
+    assert tr_body["service_name"] is None
+
+    tr_svcs = await client.get(
+        f"/api/v1/leads/{tr_body['id']}/services",
+        headers=auth_header(owner),
+    )
+    assert tr_svcs.status_code == 200
+    assert [item["service_name"] for item in tr_svcs.json()["items"]] == ["AI Reliability Engineering"]
+
+    # 5. Corporate path stores service_name and makes it searchable
+    res_corp = await client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Meenakshi",
+            "phone_1": "+919800001102",
+            "service_type": "Corporate",
+            "service_name": "Enterprise Agile Workshop",
+        },
+        headers=auth_header(owner),
+    )
+    assert res_corp.status_code == 201
+    corp_body = res_corp.json()
+    assert corp_body["service_type"] == "Corporate"
+    assert corp_body["service_name"] == "Enterprise Agile Workshop"
+
+    search_corp = await client.get(
+        "/api/v1/leads",
+        params={"search": "Agile Workshop"},
+        headers=auth_header(owner),
+    )
+    assert search_corp.status_code == 200
+    assert [item["id"] for item in search_corp.json()["items"]] == [corp_body["id"]]
+
+    # 6. Updating Training lead to Corporate updates service_name
+    patch_corp = await client.patch(
+        f"/api/v1/leads/{tr_body['id']}",
+        json={
+            "service_type": "Corporate",
+            "service_name": "Custom Corporate Mentorship",
+        },
+        headers=auth_header(owner),
+    )
+    assert patch_corp.status_code == 200
+    assert patch_corp.json()["service_type"] == "Corporate"
+    assert patch_corp.json()["service_name"] == "Custom Corporate Mentorship"
+
+    # 7. Member updating another field on a lead with a legacy/pre-existing unlisted course preserves it
+    legacy_lead = Lead(
+        organization_id=org.id,
+        owner_id=owner.id,
+        created_by_id=admin.id,
+        updated_by_id=admin.id,
+        first_name="LegacyTraining",
+        phone_1="+919800001109",
+        service_type="Training",
+        course="Older Custom Programme",
+    )
+    db_session.add(legacy_lead)
+    await db_session.commit()
+
+    preserve_res = await client.patch(
+        f"/api/v1/leads/{legacy_lead.id}",
+        json={"city": "Pune", "course": "Older Custom Programme"},
+        headers=auth_header(owner),
+    )
+    assert preserve_res.status_code == 200
+    assert preserve_res.json()["course"] == "Older Custom Programme"
+    assert preserve_res.json()["city"] == "Pune"
+
+
+async def test_degree_field_and_sources_endpoint(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """Leads store degree_field separately from Training course, search matches degree_field, and /sources lists visible sources."""
+    org = await create_organization(db_session, "Degree Source Org")
+    owner = await create_user(db_session, "Degree Owner")
+    other = await create_user(db_session, "Other Owner")
+    await add_membership(db_session, org, owner, role="MEMBER")
+    await add_membership(db_session, org, other, role="MEMBER")
+
+    create_res = await client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Ritu",
+            "phone_1": "+919800009901",
+            "occupation": "Student",
+            "degree_field": "B.Tech in Computer Science",
+            "company_institute": "IIT Bombay",
+            "service_type": "Training",
+            "course": "Lean Six Sigma Black Belt",
+            "source_project": "Email marketing & cold email campaigns",
+        },
+        headers=auth_header(owner),
+    )
+    assert create_res.status_code == 201
+    body = create_res.json()
+    assert body["degree_field"] == "B.Tech in Computer Science"
+    assert body["course"] == "Lean Six Sigma Black Belt"
+    assert body["source_project"] == "Email marketing & cold email campaigns"
+
+    # Private source on other user's lead should not appear in owner's /sources
+    await client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "Private",
+            "phone_1": "+919800009902",
+            "source_project": "Hidden Partner Event",
+        },
+        headers=auth_header(other),
+    )
+
+    search_res = await client.get(
+        "/api/v1/leads",
+        params={"search": "Computer Science"},
+        headers=auth_header(owner),
+    )
+    assert search_res.status_code == 200
+    assert [item["id"] for item in search_res.json()["items"]] == [body["id"]]
+
+    sources_res = await client.get("/api/v1/leads/sources", headers=auth_header(owner))
+    assert sources_res.status_code == 200
+    assert sources_res.json() == ["Email marketing & cold email campaigns"]
 

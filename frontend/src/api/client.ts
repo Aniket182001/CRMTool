@@ -226,3 +226,132 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   return payload as T
 }
+
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  _retriedCsrf = false,
+): Promise<T> {
+  const csrf = await ensureCsrfToken(_retriedCsrf)
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        [CSRF_HEADER_NAME]: csrf,
+      },
+      body: formData,
+    })
+  } catch {
+    throw new ApiError(503, 'Unable to reach the server. Check your network connection.')
+  }
+
+  let payload: unknown = null
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    try {
+      payload = await response.json()
+    } catch {
+      payload = null
+    }
+  }
+
+  if (!response.ok) {
+    const message = extractErrorMessage(response.status, payload)
+    if (
+      response.status === 403 &&
+      !_retriedCsrf &&
+      message.toLowerCase().includes('csrf')
+    ) {
+      clearCsrfState()
+      return apiUpload<T>(path, formData, true)
+    }
+    if (response.status === 401) {
+      clearCsrfState()
+      unauthorizedHandler?.('Your session expired or was signed out. Please sign in again.')
+    }
+    throw new ApiError(response.status, message, payload)
+  }
+
+  return payload as T
+}
+
+export interface ApiDownloadOptions {
+  method?: 'GET' | 'POST'
+  body?: unknown
+  signal?: AbortSignal
+  _retriedCsrf?: boolean
+}
+
+export async function apiDownloadFile(
+  path: string,
+  options: ApiDownloadOptions = {},
+): Promise<{ blob: Blob; filename: string | null }> {
+  const method = (options.method ?? 'GET').toUpperCase() as 'GET' | 'POST'
+  const headers: Record<string, string> = {}
+
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  if (UNSAFE_METHODS.has(method)) {
+    const csrf = await ensureCsrfToken(Boolean(options._retriedCsrf))
+    headers[CSRF_HEADER_NAME] = csrf
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err
+    }
+    throw new ApiError(503, 'Unable to reach the server. Check your network connection.')
+  }
+
+  if (!response.ok) {
+    let payload: unknown = null
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      try {
+        payload = await response.json()
+      } catch {
+        payload = null
+      }
+    }
+    const message = extractErrorMessage(response.status, payload)
+    if (
+      response.status === 403 &&
+      UNSAFE_METHODS.has(method) &&
+      !options._retriedCsrf &&
+      message.toLowerCase().includes('csrf')
+    ) {
+      clearCsrfState()
+      return apiDownloadFile(path, { ...options, _retriedCsrf: true })
+    }
+    if (response.status === 401) {
+      clearCsrfState()
+      unauthorizedHandler?.('Your session expired or was signed out. Please sign in again.')
+    }
+    throw new ApiError(response.status, message, payload)
+  }
+
+  const disposition = response.headers.get('content-disposition') || ''
+  const match = disposition.match(/filename="?([^";]+)"?/i)
+  const headerFilename = response.headers.get('x-export-filename')
+  const blob = await response.blob()
+  return { blob, filename: match?.[1] ?? headerFilename ?? null }
+}
+
+export async function apiDownloadBlob(
+  path: string,
+): Promise<{ blob: Blob; filename: string | null }> {
+  return apiDownloadFile(path, { method: 'GET' })
+}

@@ -1,8 +1,9 @@
 import { type FormEvent, useId, useState } from 'react'
-import { createLead } from '../../api/leads'
-import type { OrganizationMemberItem } from '../../types/auth'
+import { addCourseToCatalog, createLead } from '../../api/leads'
+import type { SystemMemberItem } from '../../types/auth'
 import {
   LEAD_OCCUPATIONS,
+  LEAD_SERVICE_TYPES,
   LEAD_STATUSES,
   type Lead,
   type LeadCreate,
@@ -11,23 +12,30 @@ import {
   type LeadStatus,
 } from '../../types/lead'
 import { localInputToUtcIso } from '../../utils/datetime'
-import { getCompanyFieldLabel, isStudentOccupation, isWorkOccupation } from '../../utils/diff'
+import {
+  findMatchingCatalogCourse,
+  getCompanyFieldLabel,
+  isStudentOccupation,
+  isWorkOccupation,
+} from '../../utils/diff'
 import { getErrorMessage } from '../../utils/errors'
 import { validatePaymentInputs } from '../../utils/payment'
 import { CloseIcon } from '../common/Icons'
+import { LeadSourceInput } from '../common/LeadSourceInput'
 import { ModalDialog } from '../common/ModalDialog'
-import { ServiceTypeInput } from '../common/ServiceTypeInput'
+import { SearchableCourseInput } from '../common/SearchableCourseInput'
 import { PaymentFieldsSection } from './PaymentTrackingModal'
 
 interface AddLeadModalProps {
   open: boolean
-  organizationId: string
-  isOrgAdmin: boolean
+  isSystemAdmin: boolean
   currentUserId: string
-  members: OrganizationMemberItem[]
+  members: SystemMemberItem[]
   membersError?: string | null
   onRetryMembers?: () => void
-  serviceTypeSuggestions?: string[]
+  courseSuggestions?: string[]
+  sourceSuggestions?: string[]
+  onCourseAdded?: (createdName: string) => void
   onClose: () => void
   onCreated: (created: Lead) => void
 }
@@ -39,13 +47,14 @@ function optionalTrim(value: string): string | undefined {
 
 function AddLeadModalBody({
   titleId,
-  organizationId,
-  isOrgAdmin,
+  isSystemAdmin,
   currentUserId,
   members,
   membersError,
   onRetryMembers,
-  serviceTypeSuggestions = [],
+  courseSuggestions = [],
+  sourceSuggestions = [],
+  onCourseAdded,
   onClose,
   onCreated,
 }: Omit<AddLeadModalProps, 'open'> & { titleId: string }) {
@@ -59,11 +68,12 @@ function AddLeadModalBody({
   const [ownerId, setOwnerId] = useState(currentUserId)
 
   const [occupation, setOccupation] = useState<LeadOccupation | ''>('')
+  const [degreeField, setDegreeField] = useState('')
   const [course, setCourse] = useState('')
-  const [specialization, setSpecialization] = useState('')
   const [companyInstitute, setCompanyInstitute] = useState('')
   const [role, setRole] = useState('')
   const [serviceType, setServiceType] = useState('')
+  const [serviceName, setServiceName] = useState('')
   const [sourceProject, setSourceProject] = useState('')
   const [city, setCity] = useState('')
   const [stateVal, setStateVal] = useState('')
@@ -101,8 +111,8 @@ function AddLeadModalBody({
       return
     }
 
-    if (status === 'Enrolled' && !isOrgAdmin) {
-      setError('Only organization admins can create a lead with Enrolled status.')
+    if (status === 'Enrolled' && !isSystemAdmin) {
+      setError('Only admins of the system can create a lead with Enrolled status.')
       return
     }
 
@@ -110,7 +120,7 @@ function AddLeadModalBody({
       LeadCreate,
       'payment_status' | 'payment_paid_amount' | 'payment_remaining_amount'
     > = {}
-    if (isOrgAdmin && status === 'Enrolled') {
+    if (isSystemAdmin && status === 'Enrolled') {
       const paymentCheck = validatePaymentInputs(
         paymentStatus,
         paidAmountInput,
@@ -127,35 +137,56 @@ function AddLeadModalBody({
       }
     }
 
-    const payload: LeadCreate = {
-      first_name: firstName.trim(),
-      last_name: optionalTrim(lastName),
-      phone_1: phone1.trim(),
-      phone_2: optionalTrim(phone2),
-      email: optionalTrim(email),
-      status,
-      ...paymentFields,
-      next_follow_up: followUpIso ?? undefined,
-      owner_id: isOrgAdmin && ownerId ? ownerId : undefined,
-      occupation: occupation || undefined,
-      course: showStudentFields ? optionalTrim(course) : undefined,
-      specialization: showStudentFields ? optionalTrim(specialization) : undefined,
-      company_institute:
-        showStudentFields || showWorkFields ? optionalTrim(companyInstitute) : undefined,
-      role: showWorkFields ? optionalTrim(role) : undefined,
-      service_type: optionalTrim(serviceType),
-      source_project: optionalTrim(sourceProject),
-      city: optionalTrim(city),
-      state: optionalTrim(stateVal),
-      country: optionalTrim(country),
-      postal_code: optionalTrim(postalCode),
-      address: optionalTrim(address),
-      notes: optionalTrim(notes),
+    let resolvedCourse = serviceType === 'Training' ? optionalTrim(course) : undefined
+    if (serviceType === 'Training' && resolvedCourse) {
+      const matched = findMatchingCatalogCourse(resolvedCourse, courseSuggestions)
+      if (matched) {
+        resolvedCourse = matched
+      } else if (!isSystemAdmin) {
+        setError('Please select an existing course from the Course Name list. Only admins can add new courses.')
+        return
+      }
     }
 
     setIsSubmitting(true)
     try {
-      const created = await createLead(organizationId, payload)
+      if (serviceType === 'Training' && resolvedCourse && isSystemAdmin) {
+        const matched = findMatchingCatalogCourse(resolvedCourse, courseSuggestions)
+        if (!matched) {
+          const added = await addCourseToCatalog(resolvedCourse.replace(/\s+/g, ' '))
+          resolvedCourse = added.name
+          onCourseAdded?.(added.name)
+        }
+      }
+
+      const payload: LeadCreate = {
+        first_name: firstName.trim(),
+        last_name: optionalTrim(lastName),
+        phone_1: phone1.trim(),
+        phone_2: optionalTrim(phone2),
+        email: optionalTrim(email),
+        status,
+        ...paymentFields,
+        next_follow_up: followUpIso ?? undefined,
+        owner_id: isSystemAdmin && ownerId ? ownerId : undefined,
+        occupation: occupation || undefined,
+        course: resolvedCourse,
+        degree_field: showStudentFields ? optionalTrim(degreeField) : undefined,
+        company_institute:
+          showStudentFields || showWorkFields ? optionalTrim(companyInstitute) : undefined,
+        role: showWorkFields ? optionalTrim(role) : undefined,
+        service_type: optionalTrim(serviceType),
+        service_name: serviceType === 'Corporate' ? optionalTrim(serviceName) : undefined,
+        source_project: optionalTrim(sourceProject),
+        city: optionalTrim(city),
+        state: optionalTrim(stateVal),
+        country: optionalTrim(country),
+        postal_code: optionalTrim(postalCode),
+        address: optionalTrim(address),
+        notes: optionalTrim(notes),
+      }
+
+      const created = await createLead(payload)
       onCreated(created)
       onClose()
     } catch (err) {
@@ -312,7 +343,7 @@ function AddLeadModalBody({
                 style={{ borderColor: 'var(--te-border-subtle)' }}
               >
                 {LEAD_STATUSES.map((item) => {
-                  const restricted = item === 'Enrolled' && !isOrgAdmin
+                  const restricted = item === 'Enrolled' && !isSystemAdmin
                   return (
                     <option key={item} value={item} disabled={restricted}>
                       {restricted ? `${item} (Admin only)` : item}
@@ -338,7 +369,7 @@ function AddLeadModalBody({
               />
             </div>
 
-            {isOrgAdmin && status === 'Enrolled' && (
+            {isSystemAdmin && status === 'Enrolled' && (
               <div
                 className="sm:col-span-2 rounded-lg border p-3 space-y-2.5 bg-[#F8FAFC]"
                 style={{ borderColor: 'var(--te-border-subtle)' }}
@@ -368,7 +399,7 @@ function AddLeadModalBody({
               </div>
             )}
 
-            {isOrgAdmin && (
+            {isSystemAdmin && (
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="add-owner-id" className="block text-[12px] font-medium">
@@ -441,32 +472,18 @@ function AddLeadModalBody({
             {showStudentFields && (
               <>
                 <div className="space-y-1">
-                  <label htmlFor="add-course" className="block text-[12px] font-medium">
-                    Course
+                  <label htmlFor="add-degree-field" className="block text-[12px] font-medium">
+                    Degree and Field of Study
                   </label>
                   <input
-                    id="add-course"
-                    name="course"
+                    id="add-degree-field"
+                    name="degree_field"
                     type="text"
-                    value={course}
-                    onChange={(e) => setCourse(e.target.value)}
+                    maxLength={200}
+                    value={degreeField}
+                    onChange={(e) => setDegreeField(e.target.value)}
                     disabled={isSubmitting}
-                    className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
-                    style={{ borderColor: 'var(--te-border-subtle)' }}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="add-specialization" className="block text-[12px] font-medium">
-                    Specializations
-                  </label>
-                  <input
-                    id="add-specialization"
-                    name="specialization"
-                    type="text"
-                    value={specialization}
-                    onChange={(e) => setSpecialization(e.target.value)}
-                    disabled={isSubmitting}
+                    placeholder="e.g., B.Tech in Computer Science"
                     className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
                     style={{ borderColor: 'var(--te-border-subtle)' }}
                   />
@@ -530,29 +547,75 @@ function AddLeadModalBody({
               <label htmlFor="add-service-type" className="block text-[12px] font-medium">
                 Service Type
               </label>
-              <ServiceTypeInput
+              <select
                 id="add-service-type"
+                name="service_type"
                 value={serviceType}
-                onChange={setServiceType}
-                suggestions={serviceTypeSuggestions}
+                onChange={(e) => setServiceType(e.target.value)}
                 disabled={isSubmitting}
-                placeholder="Type or select service name"
-              />
+                className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
+                style={{ borderColor: 'var(--te-border-subtle)' }}
+              >
+                <option value="">Select service type</option>
+                {LEAD_SERVICE_TYPES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
             </div>
+
+            {serviceType === 'Training' && (
+              <div className="space-y-1">
+                <label htmlFor="add-training-course" className="block text-[12px] font-medium">
+                  Course Name
+                </label>
+                <SearchableCourseInput
+                  id="add-training-course"
+                  name="course"
+                  value={course}
+                  onChange={setCourse}
+                  courses={courseSuggestions}
+                  canAddCourse={isSystemAdmin}
+                  onCourseAdded={onCourseAdded}
+                  disabled={isSubmitting}
+                  placeholder="Search or select course name"
+                />
+              </div>
+            )}
+
+            {serviceType === 'Corporate' && (
+              <div className="space-y-1">
+                <label htmlFor="add-service-name" className="block text-[12px] font-medium">
+                  Service Name
+                </label>
+                <input
+                  id="add-service-name"
+                  name="service_name"
+                  type="text"
+                  maxLength={120}
+                  value={serviceName}
+                  onChange={(e) => setServiceName(e.target.value)}
+                  disabled={isSubmitting}
+                  placeholder="Enter corporate service name"
+                  className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
+                  style={{ borderColor: 'var(--te-border-subtle)' }}
+                />
+              </div>
+            )}
 
             <div className="space-y-1">
               <label htmlFor="add-source-project" className="block text-[12px] font-medium">
                 Source
               </label>
-              <input
+              <LeadSourceInput
                 id="add-source-project"
                 name="source_project"
-                type="text"
                 value={sourceProject}
-                onChange={(e) => setSourceProject(e.target.value)}
+                onChange={setSourceProject}
+                suggestions={sourceSuggestions}
                 disabled={isSubmitting}
-                className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
-                style={{ borderColor: 'var(--te-border-subtle)' }}
+                placeholder="Select or enter lead source"
               />
             </div>
 
@@ -700,13 +763,14 @@ export function AddLeadModal(props: AddLeadModalProps) {
     >
       <AddLeadModalBody
         titleId={titleId}
-        organizationId={props.organizationId}
-        isOrgAdmin={props.isOrgAdmin}
+        isSystemAdmin={props.isSystemAdmin}
         currentUserId={props.currentUserId}
         members={props.members}
         membersError={props.membersError}
         onRetryMembers={props.onRetryMembers}
-        serviceTypeSuggestions={props.serviceTypeSuggestions}
+        courseSuggestions={props.courseSuggestions}
+        sourceSuggestions={props.sourceSuggestions}
+        onCourseAdded={props.onCourseAdded}
         onClose={props.onClose}
         onCreated={props.onCreated}
       />

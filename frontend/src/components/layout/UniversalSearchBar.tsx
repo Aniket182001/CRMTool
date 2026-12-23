@@ -5,7 +5,6 @@ import { getErrorMessage } from '../../utils/errors'
 import { CloseIcon, SearchIcon } from '../common/Icons'
 
 interface UniversalSearchBarProps {
-  organizationId: string
   onSelectAccessibleLead?: (item: UniversalLeadSearchItem) => void
 }
 
@@ -16,7 +15,6 @@ const QUERY_MODE_LABEL: Record<'phone' | 'email' | 'lead_id', string> = {
 }
 
 export function UniversalSearchBar({
-  organizationId,
   onSelectAccessibleLead,
 }: UniversalSearchBarProps) {
   const [isExpanded, setIsExpanded] = useState(false)
@@ -50,17 +48,17 @@ export function UniversalSearchBar({
     return () => window.clearTimeout(timer)
   }, [query])
 
-  const requestKey = isExpanded && debouncedQuery ? `${organizationId}:${debouncedQuery}` : ''
+  const requestKey = isExpanded && debouncedQuery ? debouncedQuery : ''
   const isLoading = Boolean(requestKey) && searchState.key !== requestKey
   const activeData = requestKey && searchState.key === requestKey ? searchState.data : null
   const activeError = requestKey && searchState.key === requestKey ? searchState.error : null
 
   useEffect(() => {
-    if (!organizationId || !isExpanded || !debouncedQuery) return
+    if (!isExpanded || !debouncedQuery) return
     const controller = new AbortController()
-    const keyForCall = `${organizationId}:${debouncedQuery}`
+    const keyForCall = debouncedQuery
 
-    universalSearchLeads(organizationId, debouncedQuery, controller.signal)
+    universalSearchLeads(debouncedQuery, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
         setSearchState({ key: keyForCall, data: res, error: null })
@@ -75,7 +73,7 @@ export function UniversalSearchBar({
       })
 
     return () => controller.abort()
-  }, [organizationId, isExpanded, debouncedQuery])
+  }, [isExpanded, debouncedQuery])
 
   function handleExpand() {
     setIsExpanded(true)
@@ -171,7 +169,7 @@ export function UniversalSearchBar({
           <div className="max-h-72 overflow-y-auto divide-y divide-[#EEF1F4]">
             {isLoading || query.trim() !== debouncedQuery ? (
               <div className="px-3.5 py-4 text-[12.5px] text-[#6B7280]">
-                Searching organization leads...
+                Searching system leads...
               </div>
             ) : activeError ? (
               <div className="px-3.5 py-3 text-[12.5px] text-[#B91C1C] bg-[#FEF2F2]">
@@ -183,7 +181,7 @@ export function UniversalSearchBar({
               </div>
             ) : !activeData || activeData.items.length === 0 ? (
               <div className="px-3.5 py-4 text-[12.5px] text-[#6B7280]">
-                No matching lead found in this organization.
+                No matching lead found in this system.
               </div>
             ) : (
               activeData.items.map((item) => {

@@ -8,6 +8,22 @@ export const LEAD_OCCUPATIONS = [
 
 export type LeadOccupation = (typeof LEAD_OCCUPATIONS)[number]
 
+export const LEAD_SERVICE_TYPES = ['Training', 'Corporate'] as const
+export type LeadServiceType = (typeof LEAD_SERVICE_TYPES)[number]
+
+export const LEAD_SOURCE_SUGGESTIONS = [
+  'Website Enquiry',
+  'Google Ads',
+  'Meta Ads',
+  'Organic Google Search',
+  'Email marketing & cold email campaigns',
+  'Outbound calls / cold calling',
+  'WhatsApp',
+  'LinkedIn & Social Media',
+  'Referral',
+  'Events & Webinars',
+] as const
+
 export const LEAD_STATUSES = [
   'New Leads',
   'Call Back',
@@ -88,6 +104,12 @@ export interface LeadServiceDeleteResponse {
   service_id: string
 }
 
+export interface CourseItemResponse {
+  id: string
+  name: string
+  created_at: string
+}
+
 export interface Lead {
   id: string
   lead_code: string | null
@@ -106,8 +128,10 @@ export interface Lead {
   company_institute: string | null
   course: string | null
   specialization: string | null
+  degree_field: string | null
   role: string | null
   service_type: string | null
+  service_name: string | null
   source_project: string | null
 
   country: string | null
@@ -143,8 +167,10 @@ export interface LeadCreate {
   company_institute?: string | null
   course?: string | null
   specialization?: string | null
+  degree_field?: string | null
   role?: string | null
   service_type?: string | null
+  service_name?: string | null
   source_project?: string | null
   country?: string | null
   state?: string | null
@@ -169,8 +195,10 @@ export interface LeadUpdate {
   company_institute?: string | null
   course?: string | null
   specialization?: string | null
+  degree_field?: string | null
   role?: string | null
   service_type?: string | null
+  service_name?: string | null
   source_project?: string | null
   country?: string | null
   state?: string | null

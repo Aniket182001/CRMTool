@@ -87,9 +87,9 @@ Expected response:
 
 ---
 
-## 5. Bootstrap Initial Organization & Admin Account
+## 5. Bootstrap Initial System & Admin Account
 
-Create the initial organization and superadmin user without hardcoding secrets in Git or shell history:
+Each deployment runs as a single CRM system for one customer. Initialize the single system record and first admin of the system without hardcoding secrets in Git or shell history:
 
 ```bash
 sudo -u trackedge bash -c '
@@ -98,13 +98,16 @@ sudo -u trackedge bash -c '
   set +a
   cd /opt/trackedge-crm/source/backend
   /opt/trackedge-crm/venv/bin/python scripts/bootstrap_admin.py \
-    --org-name "TrackEdge Academy" \
-    --org-slug "trackedge-academy" \
-    --name "TrackEdge Admin" \
+    --system-name "TrackEdge CRM" \
+    --system-slug "default" \
+    --name "System Admin" \
     --email "admin@opexaigen.com"
 '
 ```
-The script will prompt interactively for the admin password (min 8 chars) via `getpass`. It is idempotent and can also rotate an admin password with `--reset-password`.
+(`--system-name` and `--system-slug` default to `"TrackEdge CRM"` and `"default"` and can be omitted on new deployments; `--org-name`/`--org-slug` remain supported aliases.)
+The script prompts interactively for the admin password (min 8 chars) via `getpass` unless `TRACKEDGE_ADMIN_PASSWORD` is exported. It is idempotent and can also rotate an admin password with `--reset-password`.
+
+> **Upgrading an existing multi-organization database:** Revision `c4d5e6f7a8b9` (`enforce_single_system_installation`) refuses to run if more than one row exists in `organizations`, leaving data untouched until you split each organization into its own copy or consolidate into one record. Take a `pg_dump` backup first (`deploy/scripts/deploy.sh` does this automatically).
 
 ---
 

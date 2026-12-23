@@ -1,11 +1,11 @@
+import { AccessUnavailableScreen } from './components/auth/AccessUnavailableScreen'
 import { LoginScreen } from './components/auth/LoginScreen'
-import { OrgSelectorScreen } from './components/auth/OrgSelectorScreen'
 import { WorkspaceShell } from './components/layout/WorkspaceShell'
 import { AuthProvider } from './context/AuthProvider'
 import { useAuth } from './context/auth-context'
 
 function AppGate() {
-  const { user, activeOrg, isInitializing } = useAuth()
+  const { user, isInitializing } = useAuth()
 
   if (isInitializing) {
     return (
@@ -27,11 +27,11 @@ function AppGate() {
     return <LoginScreen />
   }
 
-  if (!activeOrg) {
-    return <OrgSelectorScreen />
+  if (!user.role) {
+    return <AccessUnavailableScreen />
   }
 
-  return <WorkspaceShell key={activeOrg.organization_id} />
+  return <WorkspaceShell key={user.id} />
 }
 
 export default function App() {

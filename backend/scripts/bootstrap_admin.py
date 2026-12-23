@@ -1,11 +1,9 @@
-"""Idempotent CLI to bootstrap an initial Organization and Admin user in production.
+"""Idempotent CLI to bootstrap the single TrackEdge ERP installation and initial system admin.
 
-Usage (from backend/ directory with production .env loaded):
+Usage (from backend/ directory with .env loaded):
     python scripts/bootstrap_admin.py \
-        --org-name "TrackEdge Academy" \
-        --org-slug "trackedge-academy" \
-        --name "TrackEdge Admin" \
-        --email "admin@opexaigen.com"
+        --name "System Admin" \
+        --email "admin@company.com"
 
 Reads the admin password from TRACKEDGE_ADMIN_PASSWORD (or prompts interactively
 via getpass when the env var is unset) so plaintext secrets never appear in shell
@@ -53,26 +51,26 @@ def _resolve_password(password_env: str, required: bool) -> str | None:
             f"Password is required when creating a user in non-interactive mode. "
             f"Set {password_env} environment variable."
         )
-    first = getpass.getpass("Enter initial admin password (min 8 chars): ")
-    confirm = getpass.getpass("Confirm admin password: ")
+    first = getpass.getpass("Enter initial system admin password (min 8 chars): ")
+    confirm = getpass.getpass("Confirm system admin password: ")
     if first != confirm:
         raise ValueError("Passwords do not match.")
     return first
 
 
 async def bootstrap_admin(
-    org_name: str,
-    org_slug: str,
     admin_name: str,
     admin_email: str,
     password: str | None,
+    system_name: str = "TrackEdge ERP",
+    system_slug: str = "default",
     reset_password: bool = False,
 ) -> dict[str, str]:
-    """Create or update the target organization, admin user, and ADMIN membership."""
-    normalized_slug = org_slug.strip().lower()
+    """Initialize the single system record (if missing) and create/promote a system admin."""
+    normalized_slug = system_slug.strip().lower()
     if not _SLUG_RE.match(normalized_slug):
         raise ValueError(
-            f"Invalid organization slug '{org_slug}'. Use lowercase letters, digits, and hyphens."
+            f"Invalid system slug '{system_slug}'. Use lowercase letters, digits, and hyphens."
         )
 
     normalized_email = admin_email.strip().lower()
@@ -80,15 +78,28 @@ async def bootstrap_admin(
         raise ValueError(f"Invalid email address: '{admin_email}'.")
 
     async with AsyncSessionLocal() as session:
-        org = await session.scalar(
-            select(Organization).where(Organization.slug == normalized_slug)
-        )
-        org_action = "existing"
-        if org is None:
-            org = Organization(name=org_name.strip(), slug=normalized_slug)
-            session.add(org)
+        orgs = (
+            await session.execute(
+                select(Organization).order_by(Organization.created_at.asc(), Organization.id.asc()).limit(2)
+            )
+        ).scalars().all()
+        if len(orgs) > 1:
+            raise RuntimeError(
+                f"Detected {len(orgs)} organization records; resolve multi-org state before bootstrapping."
+            )
+
+        if len(orgs) == 1:
+            system = orgs[0]
+            system_action = "existing"
+        else:
+            system = Organization(
+                name=system_name.strip() or "TrackEdge ERP",
+                slug=normalized_slug,
+                singleton_key=1,
+            )
+            session.add(system)
             await session.flush()
-            org_action = "created"
+            system_action = "created"
 
         user = await session.scalar(select(User).where(User.email == normalized_email))
         user_action = "existing"
@@ -117,14 +128,14 @@ async def bootstrap_admin(
 
         membership = await session.scalar(
             select(OrganizationMembership).where(
-                OrganizationMembership.organization_id == org.id,
+                OrganizationMembership.organization_id == system.id,
                 OrganizationMembership.user_id == user.id,
             )
         )
         membership_action = "existing"
         if membership is None:
             membership = OrganizationMembership(
-                organization_id=org.id,
+                organization_id=system.id,
                 user_id=user.id,
                 role=OrgRole.ADMIN.value,
                 status=MembershipStatus.ACTIVE.value,
@@ -142,20 +153,32 @@ async def bootstrap_admin(
         await session.commit()
 
     return {
-        "organization": f"{normalized_slug} ({org_action})",
+        "system": f"{system.slug} ({system_action})",
         "user": f"{normalized_email} ({user_action})",
-        "membership": membership_action,
+        "role": membership_action,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Bootstrap an initial Organization and Admin user for TrackEdge CRM."
+        description="Bootstrap the single TrackEdge ERP installation and initial system admin."
     )
-    parser.add_argument("--org-name", required=True, help="Organization display name")
-    parser.add_argument("--org-slug", required=True, help="Organization URL-safe slug")
-    parser.add_argument("--name", required=True, help="Admin full name")
-    parser.add_argument("--email", required=True, help="Admin login email")
+    parser.add_argument(
+        "--system-name",
+        "--org-name",
+        dest="system_name",
+        default="TrackEdge ERP",
+        help="Internal installation display name (default: TrackEdge ERP)",
+    )
+    parser.add_argument(
+        "--system-slug",
+        "--org-slug",
+        dest="system_slug",
+        default="default",
+        help="Internal installation slug (default: default)",
+    )
+    parser.add_argument("--name", required=True, help="System admin full name")
+    parser.add_argument("--email", required=True, help="System admin login email")
     parser.add_argument(
         "--password-env",
         default="TRACKEDGE_ADMIN_PASSWORD",
@@ -170,7 +193,6 @@ def main() -> int:
 
     async def _run() -> dict[str, str]:
         try:
-            # Check if user exists first when password is not supplied via env
             async with AsyncSessionLocal() as probe_session:
                 existing = await probe_session.scalar(
                     select(User).where(User.email == args.email.strip().lower())
@@ -178,11 +200,11 @@ def main() -> int:
             needs_password = existing is None or args.reset_password
             password = _resolve_password(args.password_env, required=needs_password)
             return await bootstrap_admin(
-                org_name=args.org_name,
-                org_slug=args.org_slug,
                 admin_name=args.name,
                 admin_email=args.email,
                 password=password,
+                system_name=args.system_name,
+                system_slug=args.system_slug,
                 reset_password=args.reset_password,
             )
         finally:
@@ -190,8 +212,8 @@ def main() -> int:
 
     summary = asyncio.run(_run())
     print(
-        f"Bootstrap complete: organization={summary['organization']}, "
-        f"user={summary['user']}, membership={summary['membership']}"
+        f"Bootstrap complete: system={summary['system']}, "
+        f"user={summary['user']}, role={summary['role']}"
     )
     return 0
 

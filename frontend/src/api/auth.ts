@@ -5,14 +5,16 @@ import {
   setCachedCsrfToken,
 } from './client'
 import type {
-  CreateOrgUserPayload,
-  DeleteOrgUserResponse,
+  CreateSystemUserPayload,
+  DeleteSystemUserResponse,
   LoginRequest,
   LoginResponse,
   LogoutResponse,
-  OrganizationAdminUserItem,
-  OrganizationMemberItem,
-  UpdateOrgUserPayload,
+  SystemAdminUserItem,
+  SystemIconResponse,
+  SystemMemberItem,
+  UpdateMyProfilePayload,
+  UpdateSystemUserPayload,
   UserMeResponse,
 } from '../types/auth'
 
@@ -55,62 +57,69 @@ export async function getMe(options?: {
   })
 }
 
-export async function listOrganizationMembers(
-  organizationId: string,
+export async function updateMyProfile(
+  payload: UpdateMyProfilePayload,
+): Promise<UserMeResponse> {
+  return apiRequest<UserMeResponse>('/auth/me', {
+    method: 'PATCH',
+    body: payload,
+  })
+}
+
+export async function updateSystemIcon(
+  iconUrl: string | null,
+): Promise<SystemIconResponse> {
+  return apiRequest<SystemIconResponse>('/system/icon', {
+    method: 'PATCH',
+    body: { icon_url: iconUrl },
+  })
+}
+
+export async function listSystemMembers(
   signal?: AbortSignal,
-): Promise<OrganizationMemberItem[]> {
-  return apiRequest<OrganizationMemberItem[]>(`/organizations/${organizationId}/members`, {
+): Promise<SystemMemberItem[]> {
+  return apiRequest<SystemMemberItem[]>('/system/members', {
     method: 'GET',
     signal,
   })
 }
 
-export async function listOrganizationUsersAdmin(
-  organizationId: string,
+export async function listSystemUsersAdmin(
   signal?: AbortSignal,
-): Promise<OrganizationAdminUserItem[]> {
-  return apiRequest<OrganizationAdminUserItem[]>(`/organizations/${organizationId}/users`, {
+): Promise<SystemAdminUserItem[]> {
+  return apiRequest<SystemAdminUserItem[]>('/users', {
     method: 'GET',
     signal,
   })
 }
 
-export async function createOrganizationUser(
-  organizationId: string,
-  payload: CreateOrgUserPayload,
-): Promise<OrganizationAdminUserItem> {
-  return apiRequest<OrganizationAdminUserItem>(`/organizations/${organizationId}/users`, {
+export async function createSystemUser(
+  payload: CreateSystemUserPayload,
+): Promise<SystemAdminUserItem> {
+  return apiRequest<SystemAdminUserItem>('/users', {
     method: 'POST',
     body: payload,
   })
 }
 
-export async function updateOrganizationUser(
-  organizationId: string,
+export async function updateSystemUser(
   userId: string,
-  payload: UpdateOrgUserPayload,
-): Promise<OrganizationAdminUserItem> {
-  return apiRequest<OrganizationAdminUserItem>(
-    `/organizations/${organizationId}/users/${userId}`,
-    {
-      method: 'PATCH',
-      body: payload,
-    },
-  )
+  payload: UpdateSystemUserPayload,
+): Promise<SystemAdminUserItem> {
+  return apiRequest<SystemAdminUserItem>(`/users/${userId}`, {
+    method: 'PATCH',
+    body: payload,
+  })
 }
 
-export async function deleteOrganizationUser(
-  organizationId: string,
+export async function deleteSystemUser(
   userId: string,
   transferToUserId?: string,
-): Promise<DeleteOrgUserResponse> {
+): Promise<DeleteSystemUserResponse> {
   const query = transferToUserId
     ? `?transfer_to_user_id=${encodeURIComponent(transferToUserId)}`
     : ''
-  return apiRequest<DeleteOrgUserResponse>(
-    `/organizations/${organizationId}/users/${userId}${query}`,
-    {
-      method: 'DELETE',
-    },
-  )
+  return apiRequest<DeleteSystemUserResponse>(`/users/${userId}${query}`, {
+    method: 'DELETE',
+  })
 }

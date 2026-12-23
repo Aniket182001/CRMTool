@@ -45,8 +45,8 @@ TEST_DB_URL = get_test_database_url()
 # ---------------------------------------------------------------------------
 
 def test_leads_router_registered_in_api_v1():
-    """Verify leads_router is mounted under /api/v1 with organization path prefix."""
-    assert leads_router.prefix == "/organizations/{organization_id}/leads"
+    """Verify leads_router is mounted under /api/v1/leads for single-system installations."""
+    assert leads_router.prefix == "/leads"
     # Check that leads_router is included in api_router's routes
     included_routers = [
         r.include_context.included_router
@@ -413,15 +413,14 @@ async def db_session():
 
 @pytest.mark.asyncio
 async def test_query_helper_build_lead_scoped_query(db_session: AsyncSession):
-    """Test get_lead_in_org respects organization scoping."""
-    org1 = Organization(name="Org One", slug="org-one")
-    org2 = Organization(name="Org Two", slug="org-two")
+    """Test get_lead_in_org resolves a lead in the single system and rejects missing IDs."""
+    org = Organization(name="Single System", slug="default")
     user = User(name="Test User", email="user@aiqm.edu", is_active=True)
-    db_session.add_all([org1, org2, user])
+    db_session.add_all([org, user])
     await db_session.commit()
 
     lead = Lead(
-        organization_id=org1.id,
+        organization_id=org.id,
         owner_id=user.id,
         first_name="Alice",
         phone_1="9876543210",
@@ -430,17 +429,17 @@ async def test_query_helper_build_lead_scoped_query(db_session: AsyncSession):
     db_session.add(lead)
     await db_session.commit()
 
-    # Query matching org1 -> succeeds
-    found = await get_lead_in_org(db_session, org1.id, lead.id)
+    # Query matching system -> succeeds
+    found = await get_lead_in_org(db_session, org.id, lead.id)
     assert found is not None
     assert found.id == lead.id
 
-    # Query with org2 -> returns None (strict tenant isolation)
-    wrong_org = await get_lead_in_org(db_session, org2.id, lead.id)
+    # Query with mismatched organization UUID -> returns None
+    wrong_org = await get_lead_in_org(db_session, uuid.uuid4(), lead.id)
     assert wrong_org is None
 
     # Query with random lead ID -> returns None
-    missing = await get_lead_in_org(db_session, org1.id, uuid.uuid4())
+    missing = await get_lead_in_org(db_session, org.id, uuid.uuid4())
     assert missing is None
 
 

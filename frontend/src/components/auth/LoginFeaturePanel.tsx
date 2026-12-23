@@ -3,7 +3,7 @@ import trackEdgeLogo from '../../assets/trackedge-logo.png'
 
 export function LoginFeaturePanel() {
   return (
-    <aside aria-label="TrackEdge CRM overview" className="p-1.5 sm:p-2 lg:p-2 flex min-h-[260px] lg:h-dvh">
+    <aside aria-label="TrackEdge ERP overview" className="p-1.5 sm:p-2 lg:p-2 flex min-h-[260px] lg:h-dvh">
       <div className="relative w-full h-full flex flex-col justify-between gap-6 p-6 sm:p-8 lg:p-9 rounded-[20px] overflow-hidden border border-black/[0.06]">
         {/* Full-bleed background artwork scaled cleanly to fill the rounded frame */}
         <img
@@ -28,14 +28,14 @@ export function LoginFeaturePanel() {
           <div className="inline-flex items-center justify-center rounded-xl bg-white/95 px-3 py-2 shadow-sm">
             <img
               src={trackEdgeLogo}
-              alt="TrackEdge CRM"
+              alt="TrackEdge ERP"
               className="h-7 w-auto object-contain"
             />
           </div>
 
           <div className="space-y-1">
             <div className="text-[15px] sm:text-[16px] font-semibold tracking-wide text-white uppercase">
-              TrackEdge CRM
+              TrackEdge ERP
             </div>
             <p className="text-[14.5px] sm:text-[16px] leading-snug text-white/90">
               Tracking every inquiry, follow-up, and enrollment has never been easier.
@@ -59,7 +59,7 @@ export function LoginFeaturePanel() {
 
           <div className="space-y-1">
             <h2 className="text-[13px] font-semibold text-white">
-              More Than Just a CRM
+              More Than Just an ERP
             </h2>
             <p className="text-[12.5px] leading-relaxed text-white/80">
               Built-in WhatsApp &amp; Outlook templates, universal lookup, and service tracking.

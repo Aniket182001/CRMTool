@@ -14,6 +14,46 @@ export function getCompanyFieldLabel(occupation: LeadOccupation | '' | null | un
   return 'Univ/Inst'
 }
 
+export function isLegacyServiceType(value: string | null | undefined): boolean {
+  const trimmed = value?.trim() ?? ''
+  return Boolean(trimmed && trimmed !== 'Training' && trimmed !== 'Corporate')
+}
+
+export function normalizeCourseKey(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+export function findMatchingCatalogCourse(
+  raw: string,
+  courses: string[],
+  preservedCourse?: string | null,
+): string | null {
+  const key = normalizeCourseKey(raw)
+  if (!key) return null
+  for (const item of courses) {
+    if (normalizeCourseKey(item) === key) {
+      return item
+    }
+  }
+  if (preservedCourse && normalizeCourseKey(preservedCourse) === key) {
+    return preservedCourse
+  }
+  return null
+}
+
+export function getLeadDegreeFieldDisplay(
+  lead: Pick<Lead, 'degree_field' | 'course' | 'specialization' | 'service_type'>,
+): string {
+  const direct = lead.degree_field?.trim()
+  if (direct) return direct
+  if (lead.service_type === 'Training') {
+    return lead.specialization?.trim() ?? ''
+  }
+  return [lead.course?.trim(), lead.specialization?.trim()]
+    .filter((part): part is string => Boolean(part))
+    .join(' - ')
+}
+
 const OPTIONAL_TEXT_FIELDS = [
   'last_name',
   'email',
@@ -21,8 +61,10 @@ const OPTIONAL_TEXT_FIELDS = [
   'company_institute',
   'course',
   'specialization',
+  'degree_field',
   'role',
   'service_type',
+  'service_name',
   'source_project',
   'country',
   'state',

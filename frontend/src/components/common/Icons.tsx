@@ -90,6 +90,14 @@ export function CloseIcon({ className = 'w-4 h-4' }: IconProps) {
   )
 }
 
+export function ChevronDownIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+      <path d="M5.5 7.5L10 12L14.5 7.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export function EditIcon({ className = 'w-3.5 h-3.5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -345,6 +353,183 @@ export function UsersIcon({ className = 'h-4 w-4' }: IconProps) {
       <path d="M2.75 16c0-2.35 2.13-4 4.75-4s4.75 1.65 4.75 4" strokeLinecap="round" />
       <circle cx="13.75" cy="7.25" r="2.1" />
       <path d="M13.5 12.2c2.1.25 3.75 1.6 3.75 3.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function BellIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path
+        d="M14.75 7.75a4.75 4.75 0 10-9.5 0c0 4.08-1.65 5.45-2.1 5.88a.4.4 0 00.28.69h13.14a.4.4 0 00.28-.69c-.45-.43-2.1-1.8-2.1-5.88z"
+        strokeLinejoin="round"
+      />
+      <path d="M8.1 14.5a2 2 0 003.8 0" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function VolumeOnIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.5 8.1h2.7l3.55-3.1v10l-3.55-3.1H3.5a.75.75 0 01-.75-.75V8.85a.75.75 0 01.75-.75z"
+        strokeLinejoin="round"
+      />
+      <path d="M12.6 7.25a4.1 4.1 0 010 5.5" strokeLinecap="round" />
+      <path d="M14.85 5.25a6.85 6.85 0 010 9.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function VolumeOffIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.5 8.1h2.7l3.55-3.1v10l-3.55-3.1H3.5a.75.75 0 01-.75-.75V8.85a.75.75 0 01.75-.75z"
+        strokeLinejoin="round"
+      />
+      <path d="M13 7.5l4 5m0-5l-4 5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function UploadIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path d="M10 13V4M10 4L6.75 7.25M10 4l3.25 3.25" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3.5 13.5v1.75A1.25 1.25 0 004.75 16.5h10.5a1.25 1.25 0 001.25-1.25V13.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function DownloadIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path d="M10 3.5v9M10 12.5L6.75 9.25M10 12.5l3.25-3.25" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3.5 13.5v1.75A1.25 1.25 0 004.75 16.5h10.5a1.25 1.25 0 001.25-1.25V13.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function BarChartIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path d="M3.5 16.5h13" strokeLinecap="round" />
+      <rect x="4.5" y="10" width="2.6" height="4.5" rx="0.6" />
+      <rect x="8.7" y="6.5" width="2.6" height="8" rx="0.6" />
+      <rect x="12.9" y="4" width="2.6" height="10.5" rx="0.6" />
+    </svg>
+  )
+}
+
+export function FilterIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.5 5h13l-4.75 5.4v4.1l-3.5 1.75V10.4L3.5 5z"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function CalendarIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <rect x="3.25" y="4.5" width="13.5" height="12" rx="1.75" />
+      <path d="M6.75 3v2.75M13.25 3v2.75M3.25 8.25h13.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function FileTextIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path
+        d="M5.5 3.25h6.25L15.25 6.75v9.75a1.25 1.25 0 01-1.25 1.25H5.5a1.25 1.25 0 01-1.25-1.25v-12A1.25 1.25 0 015.5 3.25z"
+        strokeLinejoin="round"
+      />
+      <path d="M11.5 3.25V7h3.75M7 10.25h6M7 13h6M7 15.5h3.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+export function InfoIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 9.25v4.5M10 6.5h.01" strokeLinecap="round" />
     </svg>
   )
 }

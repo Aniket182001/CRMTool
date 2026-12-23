@@ -9,7 +9,6 @@ import { ServiceTypeInput } from '../common/ServiceTypeInput'
 
 interface AddServiceModalProps {
   open: boolean
-  organizationId: string
   leadId: string
   leadName: string
   serviceTypeSuggestions: string[]
@@ -20,7 +19,6 @@ interface AddServiceModalProps {
 
 function AddServiceModalBody({
   titleId,
-  organizationId,
   leadId,
   leadName,
   serviceTypeSuggestions,
@@ -45,7 +43,7 @@ function AddServiceModalBody({
 
     setIsSubmitting(true)
     try {
-      const created = await addLeadService(organizationId, leadId, { service_name: trimmed })
+      const created = await addLeadService(leadId, { service_name: trimmed })
       onAdded(created)
       onClose()
     } catch (err) {
@@ -160,7 +158,6 @@ export function AddServiceModal(props: AddServiceModalProps) {
     >
       <AddServiceModalBody
         titleId={titleId}
-        organizationId={props.organizationId}
         leadId={props.leadId}
         leadName={props.leadName}
         serviceTypeSuggestions={props.serviceTypeSuggestions}

@@ -162,7 +162,7 @@ async def test_create_comment_and_unified_chronological_feed(
 
     # 1. Owner posts comment -> 201 Created, no actor_email, Lead.notes untouched
     res_c = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments",
+        f"/api/v1/leads/{lead.id}/comments",
         json={"content": "  Spoke with candidate about MBA batch  "},
         headers=auth_header(owner),
     )
@@ -177,7 +177,7 @@ async def test_create_comment_and_unified_chronological_feed(
 
     # 2. Trigger system activity via status change PATCH
     res_patch = await client.patch(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}",
+        f"/api/v1/leads/{lead.id}",
         json={"status": "Interested"},
         headers=auth_header(editor),
     )
@@ -185,7 +185,7 @@ async def test_create_comment_and_unified_chronological_feed(
 
     # 3. Admin posts a second comment
     res_c2 = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments/",
+        f"/api/v1/leads/{lead.id}/comments/",
         json={"content": "Approved scholarship inquiry"},
         headers=auth_header(admin),
     )
@@ -203,7 +203,7 @@ async def test_create_comment_and_unified_chronological_feed(
 
     # 4. Shared VIEW user can inspect combined feed (GET /activities)
     res_feed_desc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities",
+        f"/api/v1/leads/{lead.id}/activities",
         headers=auth_header(viewer),
     )
     assert res_feed_desc.status_code == 200
@@ -218,20 +218,20 @@ async def test_create_comment_and_unified_chronological_feed(
 
     # 5. Ascending chronological order & entry_type filters
     res_asc = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities?sort_order=asc",
+        f"/api/v1/leads/{lead.id}/activities?sort_order=asc",
         headers=auth_header(viewer),
     )
     assert [item["content"] for item in res_asc.json()["items"]][0] == "Spoke with candidate about MBA batch"
 
     res_only_comments = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities?entry_type=comment",
+        f"/api/v1/leads/{lead.id}/activities?entry_type=comment",
         headers=auth_header(viewer),
     )
     assert res_only_comments.json()["total"] == 2
     assert all(i["kind"] == "comment" for i in res_only_comments.json()["items"])
 
     res_only_activities = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities?entry_type=activity",
+        f"/api/v1/leads/{lead.id}/activities?entry_type=activity",
         headers=auth_header(viewer),
     )
     assert res_only_activities.json()["total"] == 1
@@ -271,8 +271,8 @@ async def test_feed_deterministic_tie_breaking_and_pagination(
     db_session.add_all(items)
     await db_session.commit()
 
-    p1 = (await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities?page=1&page_size=2", headers=auth_header(owner))).json()
-    p2 = (await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities?page=2&page_size=2", headers=auth_header(owner))).json()
+    p1 = (await client.get(f"/api/v1/leads/{lead.id}/activities?page=1&page_size=2", headers=auth_header(owner))).json()
+    p2 = (await client.get(f"/api/v1/leads/{lead.id}/activities?page=2&page_size=2", headers=auth_header(owner))).json()
     assert p1["total"] == 4
     assert p2["total"] == 4
     ids_p1 = [i["id"] for i in p1["items"]]
@@ -281,48 +281,44 @@ async def test_feed_deterministic_tie_breaking_and_pagination(
 
 
 @pytest.mark.asyncio
-async def test_comment_authorization_cross_org_archived_and_deleted_author(
+async def test_comment_authorization_unassigned_archived_and_deleted_author(
     client: AsyncClient, db_session: AsyncSession
 ):
-    """Verify VIEW cannot comment, outsider/cross-org denied, archived is read-only, deleted author safe."""
-    org, lead, admin, owner, editor, viewer, outsider, suspended = await _setup_org_and_users(db_session)
+    """Verify VIEW cannot comment, unassigned/suspended denied, archived is read-only, deleted author safe."""
+    _, lead, admin, owner, editor, viewer, outsider, suspended = await _setup_org_and_users(db_session)
 
-    # Other org admin
-    other_org = Organization(name="Other Org", slug=f"other-{uuid.uuid4().hex[:6]}")
-    other_admin = User(name="Other Admin", email="other.adm@aiqm.edu", password_hash=hash_password("Pass12345!"))
-    db_session.add_all([other_org, other_admin])
-    await db_session.commit()
-    db_session.add(OrganizationMembership(organization_id=other_org.id, user_id=other_admin.id, role=OrgRole.ADMIN.value, status=MembershipStatus.ACTIVE.value))
+    unassigned = User(name="Unassigned User", email="unassigned.adm@aiqm.edu", password_hash=hash_password("Pass12345!"))
+    db_session.add(unassigned)
     await db_session.commit()
 
     # 1. Shared VIEW user cannot POST comment -> 403
     r_view = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments",
+        f"/api/v1/leads/{lead.id}/comments",
         json={"content": "Viewer trying to post"},
         headers=auth_header(viewer),
     )
     assert r_view.status_code == 403
 
-    # 2. Unrelated org member -> 403 on GET and POST
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities", headers=auth_header(outsider))).status_code == 403
-    assert (await client.post(f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments", json={"content": "Hi"}, headers=auth_header(outsider))).status_code == 403
+    # 2. Unrelated system member -> 403 on GET and POST
+    assert (await client.get(f"/api/v1/leads/{lead.id}/activities", headers=auth_header(outsider))).status_code == 403
+    assert (await client.post(f"/api/v1/leads/{lead.id}/comments", json={"content": "Hi"}, headers=auth_header(outsider))).status_code == 403
 
-    # 3. Suspended member & cross-org user -> 404
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities", headers=auth_header(suspended))).status_code == 404
-    assert (await client.post(f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments", json={"content": "Hi"}, headers=auth_header(other_admin))).status_code == 404
+    # 3. Suspended member & unassigned user -> 403
+    assert (await client.get(f"/api/v1/leads/{lead.id}/activities", headers=auth_header(suspended))).status_code == 403
+    assert (await client.post(f"/api/v1/leads/{lead.id}/comments", json={"content": "Hi"}, headers=auth_header(unassigned))).status_code == 403
 
     # 4. Unauthenticated -> 401
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities")).status_code == 401
-    assert (await client.post(f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments", json={"content": "Hi"}, headers=csrf_origin_headers())).status_code == 401
+    assert (await client.get(f"/api/v1/leads/{lead.id}/activities")).status_code == 401
+    assert (await client.post(f"/api/v1/leads/{lead.id}/comments", json={"content": "Hi"}, headers=csrf_origin_headers())).status_code == 401
 
     # 5. Validation errors: whitespace, oversized, extra field -> 422
-    assert (await client.post(f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments", json={"content": "   "}, headers=auth_header(owner))).status_code == 422
-    assert (await client.post(f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments", json={"content": "x" * 5001}, headers=auth_header(owner))).status_code == 422
-    assert (await client.post(f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments", json={"content": "Valid", "extra": 1}, headers=auth_header(owner))).status_code == 422
+    assert (await client.post(f"/api/v1/leads/{lead.id}/comments", json={"content": "   "}, headers=auth_header(owner))).status_code == 422
+    assert (await client.post(f"/api/v1/leads/{lead.id}/comments", json={"content": "x" * 5001}, headers=auth_header(owner))).status_code == 422
+    assert (await client.post(f"/api/v1/leads/{lead.id}/comments", json={"content": "Valid", "extra": 1}, headers=auth_header(owner))).status_code == 422
 
     # 6. Post comment by editor, then delete editor -> feed still loads safely with actor_name=None
     r_ed = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments",
+        f"/api/v1/leads/{lead.id}/comments",
         json={"content": "Editor note before departure"},
         headers=auth_header(editor),
     )
@@ -331,7 +327,7 @@ async def test_comment_authorization_cross_org_archived_and_deleted_author(
     await db_session.commit()
 
     feed_after_del = await client.get(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities",
+        f"/api/v1/leads/{lead.id}/activities",
         headers=auth_header(owner),
     )
     assert feed_after_del.status_code == 200
@@ -341,14 +337,14 @@ async def test_comment_authorization_cross_org_archived_and_deleted_author(
 
     # 7. Archive lead -> GET /activities succeeds (200), POST /comments rejected (400)
     arch_res = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/archive",
+        f"/api/v1/leads/{lead.id}/archive",
         headers=auth_header(admin),
     )
     assert arch_res.status_code == 200
 
-    assert (await client.get(f"/api/v1/organizations/{org.id}/leads/{lead.id}/activities", headers=auth_header(viewer))).status_code == 200
+    assert (await client.get(f"/api/v1/leads/{lead.id}/activities", headers=auth_header(viewer))).status_code == 200
     r_arch_comment = await client.post(
-        f"/api/v1/organizations/{org.id}/leads/{lead.id}/comments",
+        f"/api/v1/leads/{lead.id}/comments",
         json={"content": "Should fail while archived"},
         headers=auth_header(owner),
     )

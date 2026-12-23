@@ -30,22 +30,25 @@ from datetime import datetime, timezone
 import json
 from typing import Dict, List, Literal, Optional, Union
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from starlette import status as http_status
 from sqlalchemy import DateTime, Select, String, cast, delete, func, literal, null, or_, select, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import (
-    get_current_org_membership,
+    get_current_system_membership,
     get_current_user,
     require_lead_edit,
     require_lead_owner_or_admin,
     require_lead_view,
+    require_system_admin,
 )
+from app.core.course_catalog import ensure_system_courses_seeded, normalize_course_name
 from app.core.database import get_db
 from app.models.crm import (
     CompatibleJSON,
+    Course,
     Lead,
     LeadAccess,
     LeadActivity,
@@ -57,7 +60,16 @@ from app.models.crm import (
     OrgRole,
     User,
 )
+from app.schemas.bulk_import import (
+    BulkActiveUserOption,
+    BulkImportCommitRequest,
+    BulkImportCommitResponse,
+    BulkImportPreviewResponse,
+)
+from app.schemas.export import ExportMetadataResponse, LeadExportRequest
 from app.schemas.lead import (
+    CourseCreateRequest,
+    CourseItemResponse,
     FollowUpStatus,
     LeadAccessGrantRequest,
     LeadAccessItemResponse,
@@ -78,11 +90,22 @@ from app.schemas.lead import (
     UniversalLeadSearchItem,
     UniversalLeadSearchResponse,
 )
+from app.services.bulk_import import (
+    build_bulk_leads_template_bytes,
+    commit_bulk_leads,
+    preview_bulk_leads_workbook,
+)
+from app.services.export import generate_leads_export, get_export_metadata
+from app.services.notifications import (
+    enqueue_notifications,
+    format_lead_label,
+    get_lead_notification_recipients,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
-    prefix="/organizations/{organization_id}/leads",
+    prefix="/leads",
     tags=["Leads"],
 )
 
@@ -322,8 +345,10 @@ def build_org_leads_query(
             Lead.company_institute.ilike(pattern, escape="\\"),
             Lead.course.ilike(pattern, escape="\\"),
             Lead.specialization.ilike(pattern, escape="\\"),
+            Lead.degree_field.ilike(pattern, escape="\\"),
             Lead.role.ilike(pattern, escape="\\"),
             Lead.service_type.ilike(pattern, escape="\\"),
+            Lead.service_name.ilike(pattern, escape="\\"),
             Lead.source_project.ilike(pattern, escape="\\"),
         ]
         if _SEARCH_LEAD_CODE_EXACT_RE.fullmatch(term):
@@ -371,6 +396,56 @@ async def get_lead_in_org(
     stmt = build_lead_scoped_query(organization_id=organization_id, lead_id=lead_id)
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
+
+
+def _resolve_initial_lead_service_name(
+    service_type: Optional[str],
+    course: Optional[str],
+    service_name: Optional[str],
+) -> Optional[str]:
+    clean_type = service_type.strip() if service_type else ""
+    if clean_type == "Training":
+        return course.strip() if course and course.strip() else None
+    if clean_type == "Corporate":
+        return service_name.strip() if service_name and service_name.strip() else None
+    return clean_type or None
+
+
+async def _validate_training_course_selection(
+    db: AsyncSession,
+    *,
+    system_id: uuid.UUID,
+    is_admin: bool,
+    course_value: Optional[str],
+    existing_course: Optional[str] = None,
+) -> Optional[str]:
+    """Resolve a Training course against the shared catalogue and enforce admin-only additions."""
+    if not course_value or not course_value.strip():
+        return None
+    display_name, norm_key = normalize_course_name(course_value)
+    if existing_course is not None and existing_course.strip():
+        _, existing_norm = normalize_course_name(existing_course)
+        if existing_norm == norm_key:
+            return existing_course
+
+    await ensure_system_courses_seeded(db, system_id=system_id)
+    matched = (
+        await db.execute(
+            select(Course).where(
+                Course.organization_id == system_id,
+                Course.normalized_name == norm_key,
+            )
+        )
+    ).scalar_one_or_none()
+    if matched is not None:
+        return matched.name
+
+    if not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Selected course is not in the shared catalogue. Only admins of the system can add new courses.",
+        )
+    return display_name
 
 
 async def _serialize_leads(
@@ -450,19 +525,19 @@ async def _serialize_lead(
     include_in_schema=False,
 )
 async def create_lead(
-    organization_id: uuid.UUID,
     body: LeadCreate,
     current_user: User = Depends(get_current_user),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
-    """Create a new lead within the organization.
+    """Create a new lead in the ERP system.
 
     - By default, owner is assigned to current_user.
-    - Org Admins may optionally assign owner_id to another active member of the organization.
+    - System admins may optionally assign owner_id to another active user.
     - Non-admins attempting to supply owner_id receive HTTP 403 Forbidden.
-    - Invalid, inactive, cross-organization, or suspended owner_id receives HTTP 400 Bad Request.
+    - Invalid, inactive, or suspended owner_id receives HTTP 400 Bad Request.
     """
+    system_id = membership.organization_id
     is_admin = (membership.role == OrgRole.ADMIN.value)
     has_payment_fields = any(
         val is not None
@@ -476,12 +551,12 @@ async def create_lead(
         if body.status == LeadStatus.ENROLLED:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only organization admins are permitted to enroll leads",
+                detail="Only admins of the system are permitted to enroll leads",
             )
         if has_payment_fields:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only organization admins are permitted to set payment details",
+                detail="Only admins of the system are permitted to set payment details",
             )
 
     if body.status == LeadStatus.ENROLLED and body.payment_status is None:
@@ -496,14 +571,13 @@ async def create_lead(
         if membership.role != OrgRole.ADMIN.value:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only organization admins can assign leads to other members",
+                detail="Only admins of the system can assign leads to other users",
             )
-        # Verify target owner is an active user and active member in this organization
         target_membership_stmt = (
             select(OrganizationMembership)
             .join(User, OrganizationMembership.user_id == User.id)
             .where(
-                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.organization_id == system_id,
                 OrganizationMembership.user_id == body.owner_id,
                 OrganizationMembership.status == MembershipStatus.ACTIVE.value,
                 User.is_active.is_(True),
@@ -514,7 +588,7 @@ async def create_lead(
         if target_membership is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Assigned owner must be an active member of this organization",
+                detail="Assigned owner must be an active user in the system",
             )
         target_owner_id = body.owner_id
 
@@ -522,6 +596,14 @@ async def create_lead(
     for key, val in lead_data.items():
         if isinstance(val, enum.Enum):
             lead_data[key] = val.value
+
+    if lead_data.get("service_type") == "Training" and lead_data.get("course"):
+        lead_data["course"] = await _validate_training_course_selection(
+            db,
+            system_id=system_id,
+            is_admin=is_admin,
+            course_value=lead_data["course"],
+        )
 
     if has_payment_fields:
         if lead_data.get("payment_status") is None:
@@ -540,12 +622,12 @@ async def create_lead(
     for attempt in range(5):
         next_code, assigned_seq = await generate_next_lead_code(
             db,
-            organization_id,
+            system_id,
             min_sequence=min_sequence,
         )
         candidate = Lead(
             lead_code=next_code,
-            organization_id=organization_id,
+            organization_id=system_id,
             owner_id=target_owner_id,
             created_by_id=current_user.id,
             updated_by_id=current_user.id,
@@ -554,14 +636,32 @@ async def create_lead(
         try:
             db.add(candidate)
             await db.flush()
-            if candidate.service_type and candidate.service_type.strip():
+            initial_service_name = _resolve_initial_lead_service_name(
+                candidate.service_type,
+                candidate.course,
+                candidate.service_name,
+            )
+            if initial_service_name:
                 db.add(
                     LeadService(
-                        organization_id=organization_id,
+                        organization_id=system_id,
                         lead_id=candidate.id,
-                        service_name=candidate.service_type.strip(),
+                        service_name=initial_service_name,
                         added_by_id=current_user.id,
                     )
+                )
+            if target_owner_id != current_user.id:
+                lead_label = format_lead_label(candidate)
+                await enqueue_notifications(
+                    db,
+                    system_id=system_id,
+                    recipient_user_ids=[target_owner_id],
+                    event_type="lead_assigned",
+                    title="Lead assigned to you",
+                    message=f"{current_user.name} assigned {lead_label} to you.",
+                    actor_id=current_user.id,
+                    lead_id=candidate.id,
+                    lead_code=candidate.lead_code,
                 )
             await db.commit()
             await db.refresh(candidate)
@@ -571,14 +671,14 @@ async def create_lead(
             await db.rollback()
             min_sequence = assigned_seq + 1
             if attempt == 4:
-                logger.exception("Exhausted lead_code retries in org %s", organization_id)
+                logger.exception("Exhausted lead_code retries in system %s", system_id)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Failed to assign unique lead ID",
                 )
         except Exception:
             await db.rollback()
-            logger.exception("Failed to create lead in org %s", organization_id)
+            logger.exception("Failed to create lead in system %s", system_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to create lead",
@@ -598,7 +698,6 @@ async def create_lead(
     include_in_schema=False,
 )
 async def list_leads(
-    organization_id: uuid.UUID,
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page (max 100)"),
     follow_up_status: Optional[str] = Query(
@@ -675,13 +774,13 @@ async def list_leads(
         include_in_schema=False,
     ),
     current_user: User = Depends(get_current_user),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     db: AsyncSession = Depends(get_db),
 ) -> LeadListResponse:
-    """List leads belonging to the organization with deterministic ordering, search, filtering, and bounded pagination.
+    """List leads visible to the authenticated user in the system.
 
-    - Org Admins see all leads belonging to organization_id.
-    - Regular members see only leads belonging to organization_id where they
+    - Admins of the system see all leads in the system.
+    - Regular members see only leads where they
       are the owner OR have an explicit LeadAccess grant.
     - Excludes archived leads by default (archived=False); returns only archived leads when archived=True.
     - Supports follow-up state filtering:
@@ -749,7 +848,7 @@ async def list_leads(
 
     is_admin = (membership.role == OrgRole.ADMIN.value)
     base_query = build_org_leads_query(
-        organization_id=organization_id,
+        organization_id=membership.organization_id,
         user_id=current_user.id,
         is_admin=is_admin,
         follow_up_status=status_clean,
@@ -807,7 +906,6 @@ async def list_leads(
     include_in_schema=False,
 )
 async def list_archived_leads(
-    organization_id: uuid.UUID,
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page (max 100)"),
     follow_up_status: Optional[str] = Query(
@@ -875,12 +973,11 @@ async def list_archived_leads(
         description="Sort direction ('asc' or 'desc')",
     ),
     current_user: User = Depends(get_current_user),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     db: AsyncSession = Depends(get_db),
 ) -> LeadListResponse:
-    """Convenience endpoint to list archived leads within an organization."""
+    """Convenience endpoint to list archived leads in the system."""
     return await list_leads(
-        organization_id=organization_id,
         page=page,
         page_size=page_size,
         follow_up_status=follow_up_status,
@@ -917,18 +1014,28 @@ async def list_archived_leads(
     include_in_schema=False,
 )
 async def list_service_types(
-    organization_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     db: AsyncSession = Depends(get_db),
 ) -> List[str]:
-    """Return distinct non-empty service types recorded on visible leads and lead_services in this organization."""
+    """Return distinct non-empty service types recorded on visible leads and lead_services."""
+    system_id = membership.organization_id
     lead_stmt = (
         select(Lead.service_type)
         .where(
-            Lead.organization_id == organization_id,
+            Lead.organization_id == system_id,
             Lead.service_type.is_not(None),
             func.length(func.trim(Lead.service_type)) > 0,
+            Lead.service_type.notin_(("Training", "Corporate")),
+        )
+        .distinct()
+    )
+    service_name_stmt = (
+        select(Lead.service_name)
+        .where(
+            Lead.organization_id == system_id,
+            Lead.service_name.is_not(None),
+            func.length(func.trim(Lead.service_name)) > 0,
         )
         .distinct()
     )
@@ -936,7 +1043,7 @@ async def list_service_types(
         select(LeadService.service_name)
         .join(Lead, LeadService.lead_id == Lead.id)
         .where(
-            LeadService.organization_id == organization_id,
+            LeadService.organization_id == system_id,
             func.length(func.trim(LeadService.service_name)) > 0,
         )
         .distinct()
@@ -945,16 +1052,393 @@ async def list_service_types(
         shared_subquery = select(LeadAccess.lead_id).where(LeadAccess.user_id == current_user.id)
         visibility = or_(Lead.owner_id == current_user.id, Lead.id.in_(shared_subquery))
         lead_stmt = lead_stmt.where(visibility)
+        service_name_stmt = service_name_stmt.where(visibility)
         svc_stmt = svc_stmt.where(visibility)
 
     res1 = await db.execute(lead_stmt)
+    res_svc_names = await db.execute(service_name_stmt)
     res2 = await db.execute(svc_stmt)
     deduped: Dict[str, str] = {}
-    for raw in list(res1.scalars().all()) + list(res2.scalars().all()):
+    for raw in (
+        list(res1.scalars().all())
+        + list(res_svc_names.scalars().all())
+        + list(res2.scalars().all())
+    ):
         cleaned = raw.strip() if raw else ""
         if cleaned:
             deduped.setdefault(cleaned.lower(), cleaned)
     return sorted(deduped.values(), key=lambda s: s.lower())
+
+
+@router.get(
+    "/courses",
+    response_model=List[str],
+    summary="List shared Training courses in the system catalogue",
+)
+@router.get(
+    "/courses/",
+    response_model=List[str],
+    include_in_schema=False,
+)
+async def list_courses(
+    membership: OrganizationMembership = Depends(get_current_system_membership),
+    db: AsyncSession = Depends(get_db),
+) -> List[str]:
+    """Return all shared courses in the system catalogue (seeded once, never hitting external hosts)."""
+    system_id = membership.organization_id
+    seeded = await ensure_system_courses_seeded(db, system_id=system_id)
+    if seeded:
+        await db.commit()
+
+    res = await db.execute(
+        select(Course.name)
+        .where(Course.organization_id == system_id)
+    )
+    return sorted(res.scalars().all(), key=lambda s: s.lower())
+
+
+@router.get(
+    "/sources",
+    response_model=List[str],
+    summary="List distinct lead sources recorded across visible leads",
+)
+@router.get(
+    "/sources/",
+    response_model=List[str],
+    include_in_schema=False,
+)
+async def list_sources(
+    current_user: User = Depends(get_current_user),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
+    db: AsyncSession = Depends(get_db),
+) -> List[str]:
+    """Return distinct non-empty source_project values across visible leads."""
+    system_id = membership.organization_id
+    stmt = (
+        select(Lead.source_project)
+        .where(
+            Lead.organization_id == system_id,
+            Lead.source_project.is_not(None),
+            func.length(func.trim(Lead.source_project)) > 0,
+        )
+        .distinct()
+    )
+    if membership.role != OrgRole.ADMIN.value:
+        shared_subquery = select(LeadAccess.lead_id).where(LeadAccess.user_id == current_user.id)
+        stmt = stmt.where(or_(Lead.owner_id == current_user.id, Lead.id.in_(shared_subquery)))
+
+    res = await db.execute(stmt)
+    deduped: Dict[str, str] = {}
+    for raw in res.scalars().all():
+        cleaned = raw.strip() if raw else ""
+        if cleaned:
+            deduped.setdefault(cleaned.lower(), cleaned)
+    return sorted(deduped.values(), key=lambda s: s.lower())
+
+
+@router.post(
+    "/courses",
+    response_model=CourseItemResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a course to the shared system catalogue (Admin only)",
+)
+@router.post(
+    "/courses/",
+    response_model=CourseItemResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+async def add_course_to_catalog(
+    body: CourseCreateRequest,
+    current_user: User = Depends(get_current_user),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
+    db: AsyncSession = Depends(get_db),
+) -> CourseItemResponse:
+    """Allow a system admin to add a unique course to the shared system catalogue."""
+    if membership.role != OrgRole.ADMIN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins of the system can add new courses",
+        )
+
+    system_id = membership.organization_id
+    await ensure_system_courses_seeded(db, system_id=system_id)
+
+    display_name, norm_key = normalize_course_name(body.name)
+    existing = (
+        await db.execute(
+            select(Course).where(
+                Course.organization_id == system_id,
+                Course.normalized_name == norm_key,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Course '{existing.name}' already exists in the shared catalogue",
+        )
+
+    course = Course(
+        organization_id=system_id,
+        name=display_name,
+        normalized_name=norm_key,
+        created_by_id=current_user.id,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(course)
+    try:
+        await db.commit()
+        await db.refresh(course)
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Course '{display_name}' already exists in the shared catalogue",
+        )
+    except Exception:
+        await db.rollback()
+        logger.exception("Failed to add course '%s' in system %s", display_name, system_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to save course",
+        )
+
+    return CourseItemResponse.model_validate(course)
+
+
+@router.get(
+    "/bulk-import/template",
+    summary="Download Bulk Add Leads Excel template (Admin only)",
+)
+@router.get(
+    "/bulk-import/template/",
+    include_in_schema=False,
+)
+async def download_bulk_leads_template(
+    admin_membership: OrganizationMembership = Depends(require_system_admin),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Generate and return the latest aligned .xlsx Bulk Add Leads template."""
+    xlsx_bytes = await build_bulk_leads_template_bytes(
+        db,
+        system_id=admin_membership.organization_id,
+    )
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="trackedge-bulk-add-leads-template.xlsx"'
+        },
+    )
+
+
+@router.get(
+    "/bulk-import/users",
+    response_model=List[BulkActiveUserOption],
+    summary="List active users eligible for bulk assignment and sharing (Admin only)",
+)
+@router.get(
+    "/bulk-import/users/",
+    response_model=List[BulkActiveUserOption],
+    include_in_schema=False,
+)
+async def list_bulk_import_active_users(
+    admin_membership: OrganizationMembership = Depends(require_system_admin),
+    db: AsyncSession = Depends(get_db),
+) -> List[BulkActiveUserOption]:
+    """Return active system users with email and role for the bulk assignment window."""
+    stmt = (
+        select(User, OrganizationMembership)
+        .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+        .where(
+            OrganizationMembership.organization_id == admin_membership.organization_id,
+            OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+            User.is_active.is_(True),
+        )
+        .order_by(func.lower(User.name).asc(), User.id.asc())
+    )
+    rows = (await db.execute(stmt)).all()
+    return [
+        BulkActiveUserOption(
+            user_id=user.id,
+            name=user.name,
+            email=user.email,
+            role="ADMIN" if membership.role == OrgRole.ADMIN.value else "MEMBER",
+        )
+        for user, membership in rows
+    ]
+
+
+@router.post(
+    "/bulk-import/preview",
+    response_model=BulkImportPreviewResponse,
+    summary="Validate an uploaded Bulk Add Leads Excel file before import (Admin only)",
+)
+@router.post(
+    "/bulk-import/preview/",
+    response_model=BulkImportPreviewResponse,
+    include_in_schema=False,
+)
+async def preview_bulk_import(
+    file: UploadFile = File(...),
+    admin_membership: OrganizationMembership = Depends(require_system_admin),
+    db: AsyncSession = Depends(get_db),
+) -> BulkImportPreviewResponse:
+    """Inspect an uploaded .xlsx workbook and return row-level validation diagnostics."""
+    filename = (file.filename or "upload.xlsx").strip()
+    if not filename.lower().endswith(".xlsx"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Please upload an Excel workbook with a .xlsx extension.",
+        )
+
+    raw_bytes = await file.read(5 * 1024 * 1024 + 1)
+    if len(raw_bytes) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Workbook exceeds the 5 MB upload limit.",
+        )
+
+    try:
+        return await preview_bulk_leads_workbook(
+            db,
+            system_id=admin_membership.organization_id,
+            filename=filename,
+            file_bytes=raw_bytes,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/bulk-import/commit",
+    response_model=BulkImportCommitResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Atomically import validated leads with ownership and access grants (Admin only)",
+)
+@router.post(
+    "/bulk-import/commit/",
+    response_model=BulkImportCommitResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
+async def commit_bulk_import(
+    body: BulkImportCommitRequest,
+    current_user: User = Depends(get_current_user),
+    admin_membership: OrganizationMembership = Depends(require_system_admin),
+    db: AsyncSession = Depends(get_db),
+) -> BulkImportCommitResponse:
+    """Create reviewed leads, services, ownerships, shared grants, activities, and notifications."""
+    try:
+        return await commit_bulk_leads(
+            db,
+            system_id=admin_membership.organization_id,
+            actor=current_user,
+            payload=body,
+        )
+    except ValueError as exc:
+        await db.rollback()
+        msg = str(exc)
+        status_code = (
+            status.HTTP_409_CONFLICT
+            if "duplicate" in msg.lower()
+            else status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+        raise HTTPException(status_code=status_code, detail=msg) from exc
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Duplicate or conflicting lead data prevented bulk import. No leads were created.",
+        ) from exc
+    except Exception as exc:
+        await db.rollback()
+        logger.exception("Bulk lead import commit failed in system %s", admin_membership.organization_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to import leads.",
+        ) from exc
+
+
+@router.get(
+    "/export/meta",
+    response_model=ExportMetadataResponse,
+    summary="Get admin export filter counts, owners, and selectable fields (Admin only)",
+)
+@router.get(
+    "/export/meta/",
+    response_model=ExportMetadataResponse,
+    include_in_schema=False,
+)
+async def get_leads_export_metadata(
+    status_filter: Optional[LeadStatus] = Query(None, alias="status"),
+    owner_id: Optional[uuid.UUID] = Query(None),
+    include_archived: bool = Query(False),
+    admin_membership: OrganizationMembership = Depends(require_system_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ExportMetadataResponse:
+    """Return matching lead count, active filter summary, owners, and available export fields."""
+    try:
+        return await get_export_metadata(
+            db,
+            system_id=admin_membership.organization_id,
+            status_filter=status_filter,
+            owner_id=owner_id,
+            include_archived=include_archived,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/export",
+    summary="Export filtered system lead data as CSV, Excel, JSON, or PDF (Admin only)",
+)
+@router.post(
+    "/export/",
+    include_in_schema=False,
+)
+async def export_leads_data(
+    body: LeadExportRequest,
+    current_user: User = Depends(get_current_user),
+    admin_membership: OrganizationMembership = Depends(require_system_admin),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Generate and return a filtered admin lead export in the requested format."""
+    try:
+        file_bytes, media_type, filename = await generate_leads_export(
+            db,
+            system_id=admin_membership.organization_id,
+            actor=current_user,
+            request=body,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.exception("Lead export failed in system %s", admin_membership.organization_id)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate lead export.",
+        ) from exc
+
+    return Response(
+        content=file_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Filename": filename,
+        },
+    )
 
 
 @router.get(
@@ -968,25 +1452,24 @@ async def list_service_types(
     include_in_schema=False,
 )
 async def universal_search_leads(
-    organization_id: uuid.UUID,
     q: str = Query(..., min_length=1, max_length=255, description="Phone (5+ digits), Email (with @), or Lead ID"),
     current_user: User = Depends(get_current_user),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     db: AsyncSession = Depends(get_db),
 ) -> UniversalLeadSearchResponse:
-    """Search across all leads in the organization by phone, email, or Lead ID.
+    """Search across all leads in the system by phone, email, or Lead ID.
 
     Enforces strict field-level isolation on responses:
-    - Phone search returns name, lead_code, and the matched phone only (never email).
-    - Email search returns name, lead_code, and email only (never phone).
-    - Lead ID search returns name and lead_code only (never phone or email).
+    - Phone search returns name, lead_code, owner_name, and the matched phone only (never email).
+    - Email search returns name, lead_code, owner_name, and email only (never phone).
+    - Lead ID search returns name, lead_code, and owner_name only (never phone or email).
     """
     term = q.strip()
     query_type = _classify_universal_query(term)
     if query_type is None:
         return UniversalLeadSearchResponse(items=[], query_type=None, too_broad=True)
 
-    stmt = select(Lead).where(Lead.organization_id == organization_id)
+    stmt = select(Lead).where(Lead.organization_id == membership.organization_id)
 
     if query_type == "email":
         escaped = escape_like_term(term)
@@ -1087,14 +1570,10 @@ async def universal_search_leads(
 async def get_lead(
     lead: Lead = Depends(require_lead_view),
     current_user: User = Depends(get_current_user),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
-    """Retrieve an individual lead by ID strictly within an organization.
-
-    Requires VIEW permission (Org Admin, Lead Owner, or explicit VIEW/EDIT grant).
-    Returns HTTP 404 for non-existent or cross-organization leads.
-    """
+    """Retrieve an individual lead by ID."""
     return await _serialize_lead(lead, current_user, membership, db)
 
 
@@ -1111,20 +1590,18 @@ async def get_lead(
 async def update_lead(
     body: LeadUpdate,
     lead: Lead = Depends(require_lead_edit),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
     """Partially update an individual lead by ID.
 
-    Requires EDIT permission (Org Admin, Lead Owner, or explicit EDIT grant).
-    VIEW-only members receive HTTP 403 Forbidden.
+    Requires EDIT permission (System Admin, Lead Owner, or explicit EDIT grant).
+    VIEW-only users receive HTTP 403 Forbidden.
     Empty payloads receive HTTP 400 Bad Request.
 
     Mobile Number Protection:
-    Only organization admins are permitted to update or clear phone_1 or phone_2.
-    Non-admin members (owners and EDIT-shared members) submitting phone_1 or phone_2
-    receive HTTP 403 Forbidden.
+    Only admins of the system are permitted to update or clear phone_1 or phone_2.
     """
     update_data = body.model_dump(exclude_unset=True)
     if not update_data:
@@ -1138,7 +1615,7 @@ async def update_lead(
     if not is_admin and ("phone_1" in update_data or "phone_2" in update_data):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only organization admins are permitted to update mobile number fields",
+            detail="Only admins of the system are permitted to update mobile number fields",
         )
 
     payment_field_names = ("payment_status", "payment_paid_amount", "payment_remaining_amount")
@@ -1146,7 +1623,7 @@ async def update_lead(
     if not is_admin and has_payment_update:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only organization admins are permitted to update payment details",
+            detail="Only admins of the system are permitted to update payment details",
         )
 
     lead_id = lead.id
@@ -1165,7 +1642,7 @@ async def update_lead(
     if not is_admin and "status" in update_data and new_status_val == LeadStatus.ENROLLED.value and old_status != LeadStatus.ENROLLED.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only organization admins are permitted to enroll leads",
+            detail="Only admins of the system are permitted to enroll leads",
         )
 
     if (
@@ -1220,6 +1697,18 @@ async def update_lead(
             update_data["payment_status"] = LeadPaymentStatus.PARTIAL.value
         payment_updated = True
 
+    eff_service_type = update_data.get("service_type", lead.service_type)
+    if isinstance(eff_service_type, enum.Enum):
+        eff_service_type = eff_service_type.value
+    if eff_service_type == "Training" and "course" in update_data and update_data["course"]:
+        update_data["course"] = await _validate_training_course_selection(
+            db,
+            system_id=lead.organization_id,
+            is_admin=is_admin,
+            course_value=update_data["course"],
+            existing_course=lead.course,
+        )
+
     for field, value in update_data.items():
         if isinstance(value, enum.Enum):
             setattr(lead, field, value.value)
@@ -1232,25 +1721,30 @@ async def update_lead(
     lead.updated_by_id = current_user.id
     lead.updated_at = datetime.now(timezone.utc)
 
-    if "service_type" in update_data and lead.service_type and lead.service_type.strip():
-        svc_clean = lead.service_type.strip()
-        existing_svc = (
-            await db.execute(
-                select(LeadService.id).where(
-                    LeadService.lead_id == lead_id,
-                    func.lower(LeadService.service_name) == svc_clean.lower(),
+    if any(field in update_data for field in ("service_type", "course", "service_name")):
+        svc_clean = _resolve_initial_lead_service_name(
+            lead.service_type,
+            lead.course,
+            lead.service_name,
+        )
+        if svc_clean:
+            existing_svc = (
+                await db.execute(
+                    select(LeadService.id).where(
+                        LeadService.lead_id == lead_id,
+                        func.lower(LeadService.service_name) == svc_clean.lower(),
+                    )
                 )
-            )
-        ).scalar_one_or_none()
-        if existing_svc is None:
-            db.add(
-                LeadService(
-                    organization_id=lead.organization_id,
-                    lead_id=lead_id,
-                    service_name=svc_clean,
-                    added_by_id=current_user.id,
+            ).scalar_one_or_none()
+            if existing_svc is None:
+                db.add(
+                    LeadService(
+                        organization_id=lead.organization_id,
+                        lead_id=lead_id,
+                        service_name=svc_clean,
+                        added_by_id=current_user.id,
+                    )
                 )
-            )
 
     if status_changed and new_status_val is not None:
         activity = LeadActivity(
@@ -1293,6 +1787,26 @@ async def update_lead(
             )
         )
 
+    if status_changed and new_status_val is not None:
+        recipients = await get_lead_notification_recipients(
+            db,
+            lead,
+            exclude_user_id=current_user.id,
+        )
+        if recipients:
+            lead_label = format_lead_label(lead)
+            await enqueue_notifications(
+                db,
+                system_id=lead.organization_id,
+                recipient_user_ids=recipients,
+                event_type="lead_status_changed",
+                title=f"Lead moved to {new_status_val}",
+                message=f"{current_user.name} changed {lead_label} from '{old_status}' to '{new_status_val}'.",
+                actor_id=current_user.id,
+                lead_id=lead.id,
+                lead_code=lead.lead_code,
+            )
+
     try:
         await db.commit()
         await db.refresh(lead)
@@ -1322,23 +1836,17 @@ async def update_lead(
     include_in_schema=False,
 )
 async def list_lead_access(
-    organization_id: uuid.UUID,
     lead: Lead = Depends(require_lead_owner_or_admin),
     db: AsyncSession = Depends(get_db),
 ) -> List[LeadAccessItemResponse]:
-    """List all explicit access grants for a lead.
-
-    Only the lead owner or an organization admin can list explicit access grants.
-    Excludes the lead owner and inactive/suspended users.
-    Ordered deterministically by grant creation time, then user ID.
-    """
+    """List all explicit access grants for a lead."""
     stmt = (
         select(LeadAccess, User.name, User.email)
         .join(User, LeadAccess.user_id == User.id)
         .join(
             OrganizationMembership,
             (OrganizationMembership.user_id == User.id)
-            & (OrganizationMembership.organization_id == organization_id)
+            & (OrganizationMembership.organization_id == lead.organization_id)
             & (OrganizationMembership.status == MembershipStatus.ACTIVE.value),
         )
         .where(
@@ -1377,31 +1885,24 @@ async def list_lead_access(
     include_in_schema=False,
 )
 async def grant_or_update_lead_access(
-    organization_id: uuid.UUID,
     user_id: uuid.UUID,
     body: LeadAccessGrantRequest,
     lead: Lead = Depends(require_lead_owner_or_admin),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadAccessItemResponse:
-    """Grant or update explicit access for a user on a lead (idempotent upsert).
-
-    Only the lead owner or an organization admin can grant or update access.
-    Recipient must be an active member of the same organization.
-    Cannot grant access to the current lead owner.
-    """
+    """Grant or update explicit access for a user on a lead (idempotent upsert)."""
     if user_id == lead.owner_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot grant explicit access to the lead owner",
         )
 
-    # Verify recipient exists, is active, and is an active member of this organization
     target_mem_stmt = (
         select(OrganizationMembership, User)
         .join(User, OrganizationMembership.user_id == User.id)
         .where(
-            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.organization_id == lead.organization_id,
             OrganizationMembership.user_id == user_id,
             OrganizationMembership.status == MembershipStatus.ACTIVE.value,
             User.is_active.is_(True),
@@ -1412,7 +1913,7 @@ async def grant_or_update_lead_access(
     if target_row is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Recipient must be an active member of this organization",
+            detail="Recipient must be an active user in the system",
         )
     _, recipient_user = target_row
     recipient_name = recipient_user.name
@@ -1482,6 +1983,27 @@ async def grant_or_update_lead_access(
 
     if activity_to_log is not None:
         db.add(activity_to_log)
+        if user_id != current_user.id:
+            lead_label = format_lead_label(lead)
+            if existing_access is not None:
+                notif_type = "lead_access_updated"
+                notif_title = "Shared lead permission updated"
+                notif_msg = f"{current_user.name} updated your access on {lead_label} to {requested_permission}."
+            else:
+                notif_type = "lead_shared"
+                notif_title = "Lead shared with you"
+                notif_msg = f"{current_user.name} shared {lead_label} with you ({requested_permission} access)."
+            await enqueue_notifications(
+                db,
+                system_id=lead.organization_id,
+                recipient_user_ids=[user_id],
+                event_type=notif_type,
+                title=notif_title,
+                message=notif_msg,
+                actor_id=current_user.id,
+                lead_id=lead.id,
+                lead_code=lead.lead_code,
+            )
 
     try:
         await db.commit()
@@ -1560,7 +2082,6 @@ async def grant_or_update_lead_access(
     include_in_schema=False,
 )
 async def revoke_lead_access(
-    organization_id: uuid.UUID,
     user_id: uuid.UUID,
     lead: Lead = Depends(require_lead_owner_or_admin),
     current_user: User = Depends(get_current_user),
@@ -1568,7 +2089,7 @@ async def revoke_lead_access(
 ) -> LeadAccessRevokeResponse:
     """Revoke explicit lead access from a user.
 
-    Only the lead owner or an organization admin can revoke access.
+    Only the lead owner or an admin of the system can revoke access.
     Deletes only the LeadAccess record.
     Returns HTTP 404 if no grant exists.
     """
@@ -1627,26 +2148,18 @@ async def revoke_lead_access(
     include_in_schema=False,
 )
 async def transfer_lead_ownership(
-    organization_id: uuid.UUID,
     body: LeadOwnerTransferRequest,
     lead: Lead = Depends(require_lead_owner_or_admin),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
-    """Transfer ownership of a lead to another active member of the organization.
-
-    Only the current lead owner or an organization admin may transfer ownership.
-    New owner must be an active member of this organization.
-    Removes any redundant explicit LeadAccess grant for the new owner.
-    Does not delete any explicit grant belonging to the previous owner.
-    """
-    # Validate new owner exists, is active, and is an active member in organization
+    """Transfer ownership of a lead to another active user in the system."""
     target_mem_stmt = (
         select(OrganizationMembership, User)
         .join(User, OrganizationMembership.user_id == User.id)
         .where(
-            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.organization_id == lead.organization_id,
             OrganizationMembership.user_id == body.new_owner_id,
             OrganizationMembership.status == MembershipStatus.ACTIVE.value,
             User.is_active.is_(True),
@@ -1657,7 +2170,7 @@ async def transfer_lead_ownership(
     if target_row is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New owner must be an active member of this organization",
+            detail="New owner must be an active user in the system",
         )
     _, new_owner_user = target_row
 
@@ -1688,6 +2201,20 @@ async def transfer_lead_ownership(
         },
     )
     db.add(activity)
+
+    if body.new_owner_id != current_user.id:
+        lead_label = format_lead_label(lead)
+        await enqueue_notifications(
+            db,
+            system_id=lead.organization_id,
+            recipient_user_ids=[body.new_owner_id],
+            event_type="lead_assigned",
+            title="Lead ownership transferred to you",
+            message=f"{current_user.name} transferred ownership of {lead_label} to you.",
+            actor_id=current_user.id,
+            lead_id=lead.id,
+            lead_code=lead.lead_code,
+        )
 
     try:
         await db.commit()
@@ -1728,15 +2255,14 @@ async def transfer_lead_ownership(
     include_in_schema=False,
 )
 async def archive_lead(
-    organization_id: uuid.UUID,
     lead: Lead = Depends(require_lead_owner_or_admin),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
-    """Archive an active lead within the organization.
+    """Archive an active lead within the system.
 
-    - Only an organization ADMIN or the lead's owner may archive that lead.
+    - Only an admin of the system (ADMIN) or the lead's owner may archive that lead.
     - Shared EDIT or VIEW permissions are explicitly NOT sufficient.
     - Idempotent: Archiving an already archived lead returns the current lead state without duplicate activity logs.
     - Preserves all lead attributes, owner_id, and LeadAccess sharing grants.
@@ -1799,15 +2325,14 @@ async def archive_lead(
     include_in_schema=False,
 )
 async def restore_lead(
-    organization_id: uuid.UUID,
     lead: Lead = Depends(require_lead_owner_or_admin),
-    membership: OrganizationMembership = Depends(get_current_org_membership),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
-    """Restore an archived lead within the organization.
+    """Restore an archived lead within the system.
 
-    - Only an organization ADMIN or the lead's owner may restore that lead.
+    - Only an admin of the system (ADMIN) or the lead's owner may restore that lead.
     - Shared EDIT or VIEW permissions are explicitly NOT sufficient.
     - Idempotent: Restoring an already active lead returns the current lead state without duplicate activity logs.
     - Preserves all lead attributes, owner_id, and LeadAccess sharing grants.
@@ -2019,6 +2544,27 @@ async def create_lead_comment(
         content=body.content,
     )
     db.add(comment)
+    recipients = await get_lead_notification_recipients(
+        db,
+        lead,
+        exclude_user_id=current_user.id,
+    )
+    if recipients:
+        lead_label = format_lead_label(lead)
+        snippet = body.content.strip()
+        if len(snippet) > 90:
+            snippet = f"{snippet[:87].rstrip()}..."
+        await enqueue_notifications(
+            db,
+            system_id=lead.organization_id,
+            recipient_user_ids=recipients,
+            event_type="lead_commented",
+            title="New comment on lead",
+            message=f"{current_user.name} commented on {lead_label}: \"{snippet}\"",
+            actor_id=current_user.id,
+            lead_id=lead.id,
+            lead_code=lead.lead_code,
+        )
     try:
         await db.commit()
         await db.refresh(comment)
