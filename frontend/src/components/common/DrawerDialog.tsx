@@ -67,8 +67,9 @@ export function DrawerDialog({ open, onClose, ariaLabel, children }: DrawerDialo
         onClose()
       }}
       {...closedByProps}
-      className="te-drawer ml-auto mr-0 my-0 h-dvh max-h-dvh w-[min(340px,88dvw)] max-w-none border-l bg-white p-0 shadow-2xl"
+      className="te-drawer ml-auto mr-0 my-0 h-dvh max-h-dvh w-[min(340px,88dvw)] max-w-none border-l p-0 shadow-2xl"
       style={{
+        backgroundColor: 'var(--te-surface)',
         borderColor: 'var(--te-border-subtle)',
         color: 'var(--te-ink-ui)',
       }}

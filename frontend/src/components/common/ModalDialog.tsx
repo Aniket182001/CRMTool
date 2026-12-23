@@ -83,8 +83,9 @@ export function ModalDialog({
         onClose()
       }}
       {...closedByProps}
-      className={`te-dialog m-auto w-[calc(100%-2rem)] ${maxWidthClass} max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border bg-white p-0 text-left shadow-[0_16px_40px_rgba(17,24,39,0.14)]`}
+      className={`te-dialog m-auto w-[calc(100%-2rem)] ${maxWidthClass} max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border p-0 text-left shadow-[0_16px_40px_rgba(17,24,39,0.14)]`}
       style={{
+        backgroundColor: 'var(--te-surface)',
         borderColor: 'var(--te-border-subtle)',
         color: 'var(--te-ink-ui)',
       }}

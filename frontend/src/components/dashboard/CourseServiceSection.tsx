@@ -169,12 +169,14 @@ export function CourseServiceSection({
                         <span>Conv: {formatRate(item.enrolment_rate)}</span>
                       </div>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-black/[0.06] overflow-hidden">
+                    <div className="te-dash-track h-1.5 w-full rounded-full overflow-hidden">
                       <div
-                        className={`h-full rounded-full ${
-                          activeTab === 'enrolled' ? 'bg-[#059669]' : 'bg-[#0A66FF]'
-                        }`}
-                        style={{ width: `${widthPct}%` }}
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${widthPct}%`,
+                          backgroundColor:
+                            activeTab === 'enrolled' ? '#059669' : 'var(--te-brand-primary)',
+                        }}
                       />
                     </div>
                   </div>

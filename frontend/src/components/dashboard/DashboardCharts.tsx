@@ -172,8 +172,8 @@ export function GrowthTrendChart({
           >
             <defs>
               <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0A66FF" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#0A66FF" stopOpacity="0.01" />
+                <stop offset="0%" style={{ stopColor: 'var(--te-brand-primary)', stopOpacity: 0.22 }} />
+                <stop offset="100%" style={{ stopColor: 'var(--te-brand-primary)', stopOpacity: 0.01 }} />
               </linearGradient>
             </defs>
 
@@ -210,7 +210,7 @@ export function GrowthTrendChart({
               <path
                 d={linePath}
                 fill="none"
-                stroke="#0A66FF"
+                style={{ stroke: 'var(--te-brand-primary)' }}
                 strokeWidth="2.2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -239,7 +239,7 @@ export function GrowthTrendChart({
                     cx={pt.x}
                     cy={pt.yCreated}
                     r={isActive ? 5 : points.length <= 15 ? 3.2 : 2}
-                    fill="#0A66FF"
+                    style={{ fill: 'var(--te-brand-primary)' }}
                     stroke="#ffffff"
                     strokeWidth="1.4"
                   />
@@ -289,7 +289,10 @@ export function GrowthTrendChart({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] te-dash-text-muted">
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#0A66FF]" />
+                <span
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: 'var(--te-brand-primary)' }}
+                />
                 Leads Created
               </span>
               {growthTrend.enrolment_series_available && (
@@ -417,7 +420,7 @@ export function StatusDonutChart({
                 onFocus={() => setHoveredKey(item.key)}
                 onMouseLeave={() => setHoveredKey(null)}
                 onClick={() => onSelectStatus(item.key)}
-                className="te-btn w-full rounded-md px-2 py-1 text-[12px] flex items-center justify-between gap-2 hover:bg-black/[0.04] transition-colors cursor-pointer"
+                className="te-btn te-dash-hover w-full rounded-md px-2 py-1 text-[12px] flex items-center justify-between gap-2 transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <span
@@ -559,7 +562,7 @@ export function SourceAnalyticsCard({
               {visible.map((row) => {
                 const barWidth = Math.max(4, Math.round((row.total_leads / maxCount) * 100))
                 return (
-                  <tr key={row.key} className="hover:bg-black/[0.02]">
+                  <tr key={row.key} className="te-dash-hover">
                     <td className="py-2 pr-3 min-w-[180px]">
                       <div className="space-y-1">
                         {onSelectSource ? (
@@ -573,10 +576,10 @@ export function SourceAnalyticsCard({
                         ) : (
                           <span className="font-medium te-dash-text-primary">{row.label}</span>
                         )}
-                        <div className="h-1.5 w-full rounded-full bg-black/[0.06] overflow-hidden">
+                        <div className="te-dash-track h-1.5 w-full rounded-full overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-[#0A66FF]"
-                            style={{ width: `${barWidth}%` }}
+                            className="h-full rounded-full"
+                            style={{ width: `${barWidth}%`, backgroundColor: 'var(--te-brand-primary)' }}
                           />
                         </div>
                       </div>
@@ -641,7 +644,7 @@ export function LeadAgeingCard({ ageing }: { ageing: LeadAgeingSection }) {
                     : ''}
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-black/[0.06] overflow-hidden">
+              <div className="te-dash-track h-2 w-full rounded-full overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[#7C3AED]"
                   style={{ width: `${widthPct}%` }}
@@ -746,7 +749,7 @@ export function GeographicalAnalyticsCard({
                     <span className="text-[#059669]">{row.enrolled_leads} enrolled</span>
                   </span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-black/[0.06] overflow-hidden">
+                <div className="te-dash-track h-1.5 w-full rounded-full overflow-hidden">
                   <div
                     className="h-full rounded-full bg-[#0D9488]"
                     style={{ width: `${width}%` }}

@@ -968,6 +968,8 @@ export function WorkspaceShell() {
           />
         </DrawerDialog>
       )}
+        </>
+      )}
 
       <AddLeadModal
         open={isAddModalOpen}
@@ -1041,8 +1043,6 @@ export function WorkspaceShell() {
           open={isExportModalOpen}
           onClose={() => setIsExportModalOpen(false)}
         />
-      )}
-        </>
       )}
     </div>
   )

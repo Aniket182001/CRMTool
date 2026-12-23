@@ -148,7 +148,7 @@ export function FinancialAndTeamSection({
             <div
               role="img"
               aria-label="Collected vs outstanding fees ratio"
-              className="h-3 w-full rounded-full overflow-hidden flex bg-black/[0.06]"
+              className="te-dash-track h-3 w-full rounded-full overflow-hidden flex"
             >
               {financial.total_recorded_fees > 0 && (
                 <>
@@ -268,7 +268,7 @@ export function FinancialAndTeamSection({
             </thead>
             <tbody className="divide-y te-dash-row-border">
               {sortedTeam.map((row) => (
-                <tr key={row.user_id} className="hover:bg-black/[0.02]">
+                <tr key={row.user_id} className="te-dash-hover">
                   <td className="py-2 pr-3 whitespace-nowrap">
                     <button
                       type="button"

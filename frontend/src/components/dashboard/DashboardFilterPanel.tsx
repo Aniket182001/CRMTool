@@ -43,7 +43,7 @@ function MultiCheckGroup({
             return (
               <label
                 key={opt.value}
-                className="flex items-center justify-between gap-2 rounded px-1.5 py-0.5 text-[11.5px] hover:bg-black/[0.03] cursor-pointer select-none"
+                className="te-dash-hover flex items-center justify-between gap-2 rounded px-1.5 py-0.5 text-[11.5px] cursor-pointer select-none"
               >
                 <span className="inline-flex items-center gap-1.5 min-w-0">
                   <input
@@ -164,7 +164,7 @@ export function DashboardFilterPanel({
           <button
             type="button"
             onClick={() => onApply(draft)}
-            className="te-btn te-btn-accent h-8 rounded-md bg-[#0A66FF] px-3.5 text-[12px] font-semibold text-white hover:bg-[#0855D6] cursor-pointer"
+            className="te-btn te-btn-accent h-8 rounded-md px-3.5 text-[12px] font-semibold text-white hover:brightness-95 cursor-pointer"
           >
             Apply Filters
           </button>

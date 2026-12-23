@@ -50,7 +50,7 @@ export function FollowUpAndQualitySection({
           <div
             role="img"
             aria-label="Mutually exclusive follow-up distribution"
-            className="h-3.5 w-full rounded-full overflow-hidden flex bg-black/[0.06]"
+            className="te-dash-track h-3.5 w-full rounded-full overflow-hidden flex"
           >
             {totalLeads > 0 &&
               followUp.mutually_exclusive_buckets.map((b) => {
@@ -121,7 +121,7 @@ export function FollowUpAndQualitySection({
                   key={lead.id}
                   type="button"
                   onClick={() => onOpenLead(lead.id)}
-                  className="te-btn w-full px-3 py-2 text-left flex flex-wrap items-center justify-between gap-2 hover:bg-black/[0.03] transition-colors cursor-pointer"
+                  className="te-btn te-dash-hover w-full px-3 py-2 text-left flex flex-wrap items-center justify-between gap-2 transition-colors cursor-pointer"
                 >
                   <div className="min-w-0 flex items-center gap-2">
                     <span className="font-mono text-[11px] font-semibold te-dash-accent-text shrink-0">

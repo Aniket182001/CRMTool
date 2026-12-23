@@ -619,7 +619,7 @@ function ManagementReportBody({
             type="button"
             disabled={isGenerating || orderedSections.length === 0 || Boolean(previewState.error)}
             onClick={handleGeneratePdf}
-            className="te-btn te-btn-accent rounded-md bg-[#0A66FF] px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-2 hover:bg-[#0855D6] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="te-btn te-btn-accent rounded-md px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-2 hover:brightness-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             <FileTextIcon className="h-4 w-4" />
             <span>{isGenerating ? 'Generating PDF...' : 'Generate PDF'}</span>

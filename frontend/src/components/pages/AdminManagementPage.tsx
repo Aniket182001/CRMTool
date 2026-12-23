@@ -373,7 +373,7 @@ export function AdminManagementPage({
     effectiveSelectedUser.is_active
 
   return (
-    <div className="te-workspace-body flex-1 min-h-0 flex flex-col">
+    <div className="te-workspace-body te-page flex-1 min-h-0 flex flex-col">
       <div className="te-pane flex-1 min-h-0 flex flex-col bg-white border-t-0">
         {/* Dedicated Page Header */}
         <div className="te-pane-header px-4 sm:px-6 py-3.5 border-b border-[#E5E7EB] bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -391,13 +391,8 @@ export function AdminManagementPage({
 
             <div className="flex items-center gap-2.5 min-w-0">
               <span
-                className="te-badge inline-flex h-8 w-8 items-center justify-center rounded-lg border shrink-0"
+                className="te-badge inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-[#0A66FF] shrink-0"
                 data-badge-tone="blue"
-                style={{
-                  color: '#0A66FF',
-                  backgroundColor: '#EFF6FF',
-                  borderColor: '#BFDBFE',
-                }}
               >
                 <UsersIcon className="h-4 w-4" />
               </span>

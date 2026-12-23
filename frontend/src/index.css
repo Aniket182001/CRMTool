@@ -33,9 +33,12 @@
   --te-canvas: #f6f7f8;
   --te-surface: #ffffff;
   --te-surface-muted: #f8fafc;
+  --te-surface-elevated: #f3f4f6;
+  --te-surface-input: #ffffff;
   --te-surface-subtle: rgba(17, 24, 39, 0.03);
   --te-surface-selected: #eff6ff;
   --te-border-subtle: #e5e7eb;
+  --te-border-strong: #d1d5db;
   --te-border-row: #eef1f4;
   --te-ink-primary: #111827;
   --te-ink-ui: #1f2937;
@@ -43,7 +46,22 @@
   --te-ink-muted: #6b7280;
   --te-brand-primary: #0a66ff;
   --te-brand-primary-hover: #0052d6;
+  --te-brand-tint: #eff6ff;
+  --te-brand-tint-strong: #dbeafe;
+  --te-brand-border: #bfdbfe;
+  --te-brand-ink: #0a66ff;
   --te-ring: #1fa2ff;
+  --te-track-bg: rgba(17, 24, 39, 0.06);
+  --te-hover-bg: rgba(17, 24, 39, 0.035);
+  --te-danger-bg: #fef2f2;
+  --te-danger-border: #fecaca;
+  --te-danger-ink: #b91c1c;
+  --te-success-bg: #f0fdf4;
+  --te-success-border: #bbf7d0;
+  --te-success-ink: #166534;
+  --te-warn-bg: #fffbeb;
+  --te-warn-border: #fde68a;
+  --te-warn-ink: #92400e;
   --te-scrollbar-track: transparent;
   --te-scrollbar-thumb: rgba(107, 114, 128, 0.35);
 }
@@ -60,17 +78,35 @@
   --te-canvas: #141416;
   --te-surface: #1d1d21;
   --te-surface-muted: #242429;
+  --te-surface-elevated: #2a2a31;
+  --te-surface-input: #141417;
   --te-surface-subtle: rgba(255, 255, 255, 0.04);
   --te-surface-selected: #252732;
-  --te-border-subtle: #2b2b32;
-  --te-border-row: #25252b;
+  --te-border-subtle: #2d2d35;
+  --te-border-strong: #3b3b46;
+  --te-border-row: #26262d;
   --te-ink-primary: #f4f4f5;
   --te-ink-ui: #e4e4e7;
   --te-ink-secondary: #a1a1aa;
-  --te-ink-muted: #71717a;
+  --te-ink-muted: #8b8b96;
   --te-brand-primary: #4f7cff;
   --te-brand-primary-hover: #3b66f5;
+  --te-brand-tint: rgba(79, 124, 255, 0.16);
+  --te-brand-tint-strong: rgba(79, 124, 255, 0.24);
+  --te-brand-border: rgba(96, 165, 250, 0.38);
+  --te-brand-ink: #93b4ff;
   --te-ring: #5b8cff;
+  --te-track-bg: rgba(255, 255, 255, 0.09);
+  --te-hover-bg: rgba(255, 255, 255, 0.05);
+  --te-danger-bg: rgba(239, 68, 68, 0.15);
+  --te-danger-border: rgba(248, 113, 113, 0.36);
+  --te-danger-ink: #fca5a5;
+  --te-success-bg: rgba(16, 185, 129, 0.15);
+  --te-success-border: rgba(52, 211, 153, 0.36);
+  --te-success-ink: #6ee7b7;
+  --te-warn-bg: rgba(245, 158, 11, 0.15);
+  --te-warn-border: rgba(251, 191, 36, 0.36);
+  --te-warn-ink: #fcd34d;
   --te-scrollbar-track: #161619;
   --te-scrollbar-thumb: #36363f;
 }
@@ -78,11 +114,14 @@
 :root[data-theme="midnight"] {
   color-scheme: dark;
   --te-canvas: #0b1120;
-  --te-surface: #111827;
-  --te-surface-muted: #1e293b;
+  --te-surface: #131c31;
+  --te-surface-muted: #1b263d;
+  --te-surface-elevated: #22304b;
+  --te-surface-input: #0b1120;
   --te-surface-subtle: rgba(148, 163, 184, 0.08);
   --te-surface-selected: #172554;
   --te-border-subtle: #263246;
+  --te-border-strong: #364762;
   --te-border-row: #1e293b;
   --te-ink-primary: #f1f5f9;
   --te-ink-ui: #e2e8f0;
@@ -90,7 +129,22 @@
   --te-ink-muted: #94a3b8;
   --te-brand-primary: #38bdf8;
   --te-brand-primary-hover: #0ea5e9;
+  --te-brand-tint: rgba(56, 189, 248, 0.14);
+  --te-brand-tint-strong: rgba(56, 189, 248, 0.24);
+  --te-brand-border: rgba(56, 189, 248, 0.36);
+  --te-brand-ink: #7dd3fc;
   --te-ring: #38bdf8;
+  --te-track-bg: rgba(148, 163, 184, 0.14);
+  --te-hover-bg: rgba(148, 163, 184, 0.08);
+  --te-danger-bg: rgba(239, 68, 68, 0.15);
+  --te-danger-border: rgba(248, 113, 113, 0.36);
+  --te-danger-ink: #fca5a5;
+  --te-success-bg: rgba(16, 185, 129, 0.15);
+  --te-success-border: rgba(52, 211, 153, 0.36);
+  --te-success-ink: #6ee7b7;
+  --te-warn-bg: rgba(245, 158, 11, 0.15);
+  --te-warn-border: rgba(251, 191, 36, 0.36);
+  --te-warn-ink: #fcd34d;
   --te-scrollbar-track: #0f172a;
   --te-scrollbar-thumb: #334155;
 }
@@ -99,9 +153,12 @@
   --te-canvas: #e9d4b5;
   --te-surface: #fffdf8;
   --te-surface-muted: #f7ebda;
+  --te-surface-elevated: #f1e1ca;
+  --te-surface-input: #fffdf8;
   --te-surface-subtle: rgba(90, 45, 12, 0.04);
   --te-surface-selected: #faf0e2;
   --te-border-subtle: #e2cfaf;
+  --te-border-strong: #d3b892;
   --te-border-row: #ede0cc;
   --te-ink-primary: #241409;
   --te-ink-ui: #321d0e;
@@ -109,7 +166,22 @@
   --te-ink-muted: #85664d;
   --te-brand-primary: #b45309;
   --te-brand-primary-hover: #92400e;
+  --te-brand-tint: #fdf3e7;
+  --te-brand-tint-strong: #fae4c7;
+  --te-brand-border: #e5b887;
+  --te-brand-ink: #92400e;
   --te-ring: #d97719;
+  --te-track-bg: rgba(120, 65, 27, 0.11);
+  --te-hover-bg: rgba(120, 65, 27, 0.055);
+  --te-danger-bg: #fef2f2;
+  --te-danger-border: #fecaca;
+  --te-danger-ink: #b91c1c;
+  --te-success-bg: #f0fdf4;
+  --te-success-border: #bbf7d0;
+  --te-success-ink: #166534;
+  --te-warn-bg: #fffbeb;
+  --te-warn-border: #fde68a;
+  --te-warn-ink: #92400e;
   --te-scrollbar-track: rgba(232, 211, 180, 0.35);
   --te-scrollbar-thumb: rgba(120, 65, 27, 0.34);
 }
@@ -118,8 +190,12 @@
   --te-canvas: #eef4f0;
   --te-surface: #ffffff;
   --te-surface-muted: #f2f7f4;
+  --te-surface-elevated: #e8f1eb;
+  --te-surface-input: #ffffff;
+  --te-surface-subtle: rgba(5, 150, 105, 0.04);
   --te-surface-selected: #ecfdf5;
   --te-border-subtle: #d5e3da;
+  --te-border-strong: #bdd3c5;
   --te-border-row: #e5efe8;
   --te-ink-primary: #0f241c;
   --te-ink-ui: #1b362b;
@@ -127,7 +203,22 @@
   --te-ink-muted: #647f72;
   --te-brand-primary: #059669;
   --te-brand-primary-hover: #047857;
+  --te-brand-tint: #ecfdf5;
+  --te-brand-tint-strong: #d1fae5;
+  --te-brand-border: #a7f3d0;
+  --te-brand-ink: #047857;
   --te-ring: #10b981;
+  --te-track-bg: rgba(5, 150, 105, 0.11);
+  --te-hover-bg: rgba(5, 150, 105, 0.045);
+  --te-danger-bg: #fef2f2;
+  --te-danger-border: #fecaca;
+  --te-danger-ink: #b91c1c;
+  --te-success-bg: #ecfdf5;
+  --te-success-border: #a7f3d0;
+  --te-success-ink: #065f46;
+  --te-warn-bg: #fffbeb;
+  --te-warn-border: #fde68a;
+  --te-warn-ink: #92400e;
   --te-scrollbar-thumb: rgba(5, 150, 105, 0.3);
 }
 
@@ -135,8 +226,12 @@
   --te-canvas: #f2f2fa;
   --te-surface: #ffffff;
   --te-surface-muted: #f5f4fb;
+  --te-surface-elevated: #eceaf7;
+  --te-surface-input: #ffffff;
+  --te-surface-subtle: rgba(79, 70, 229, 0.04);
   --te-surface-selected: #eef2ff;
   --te-border-subtle: #dcdce9;
+  --te-border-strong: #c6c6db;
   --te-border-row: #eae9f4;
   --te-ink-primary: #171636;
   --te-ink-ui: #232248;
@@ -144,7 +239,22 @@
   --te-ink-muted: #6f6e91;
   --te-brand-primary: #4f46e5;
   --te-brand-primary-hover: #4338ca;
+  --te-brand-tint: #eef2ff;
+  --te-brand-tint-strong: #e0e7ff;
+  --te-brand-border: #c7d2fe;
+  --te-brand-ink: #4338ca;
   --te-ring: #6366f1;
+  --te-track-bg: rgba(79, 70, 229, 0.1);
+  --te-hover-bg: rgba(79, 70, 229, 0.045);
+  --te-danger-bg: #fef2f2;
+  --te-danger-border: #fecaca;
+  --te-danger-ink: #b91c1c;
+  --te-success-bg: #f0fdf4;
+  --te-success-border: #bbf7d0;
+  --te-success-ink: #166534;
+  --te-warn-bg: #fffbeb;
+  --te-warn-border: #fde68a;
+  --te-warn-ink: #92400e;
   --te-scrollbar-thumb: rgba(79, 70, 229, 0.3);
 }
 
@@ -334,7 +444,8 @@ dialog.te-drawer::backdrop {
   color: #ffffff;
 }
 
-:root[data-theme="wooden"] .te-btn-accent {
+:root[data-theme="wooden"] .te-btn-accent,
+:root[data-theme="wooden"] :is(.te-workspace, dialog.te-dialog) .te-btn-gradient {
   background: linear-gradient(135deg, #f4a236 0%, #d97719 100%);
   color: #ffffff;
   box-shadow: 0 3px 10px rgba(217, 119, 25, 0.36);
@@ -704,8 +815,10 @@ dialog.te-drawer::backdrop {
 }
 
 :root[data-theme="emerald"] .te-btn-accent,
-:root[data-theme="emerald"] .te-tab-active {
+:root[data-theme="emerald"] .te-tab-active,
+:root[data-theme="emerald"] :is(.te-workspace, dialog.te-dialog) .te-btn-gradient {
   background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
   box-shadow: 0 3px 10px rgba(5, 150, 105, 0.24);
 }
 
@@ -788,8 +901,10 @@ dialog.te-drawer::backdrop {
 }
 
 :root[data-theme="royal"] .te-btn-accent,
-:root[data-theme="royal"] .te-tab-active {
+:root[data-theme="royal"] .te-tab-active,
+:root[data-theme="royal"] :is(.te-workspace, dialog.te-dialog) .te-btn-gradient {
   background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  color: #ffffff;
   box-shadow: 0 3px 10px rgba(79, 70, 229, 0.26);
 }
 
@@ -903,7 +1018,8 @@ dialog.te-drawer::backdrop {
 }
 
 :root[data-theme="graphite"] .te-btn-accent,
-:root[data-theme="graphite"] .te-tab-active {
+:root[data-theme="graphite"] .te-tab-active,
+:root[data-theme="graphite"] :is(.te-workspace, dialog.te-dialog) .te-btn-gradient {
   background: linear-gradient(135deg, #5b8cff 0%, #3861fb 100%);
   color: #ffffff;
   box-shadow: 0 3px 12px rgba(56, 97, 251, 0.32);
@@ -1407,4 +1523,223 @@ dialog.te-drawer::backdrop {
   .te-dash-skeleton {
     animation: none;
   }
+}
+
+.te-dash-track {
+  background-color: var(--te-track-bg);
+}
+
+.te-dash-hover:hover {
+  background-color: var(--te-hover-bg);
+}
+
+/* ============================================================================
+   Complete Classic & Midnight Parity + Unified Modal/Drawer/Page Theming
+   ============================================================================ */
+:root[data-theme="classic"] .te-btn-accent {
+  background: linear-gradient(135deg, #1fa2ff 0%, #0a66ff 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(10, 102, 255, 0.22);
+}
+
+:root[data-theme="midnight"] .te-btn-accent,
+:root[data-theme="midnight"] .te-tab-active,
+:root[data-theme="midnight"] :is(.te-workspace, dialog.te-dialog) .te-btn-gradient {
+  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(2, 132, 199, 0.34);
+}
+
+:root[data-theme="midnight"] .te-avatar-ring {
+  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.42);
+}
+
+:root[data-theme="midnight"] .te-header-overdue-urgent {
+  background-color: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+:root[data-theme="midnight"] .te-header-overdue-urgent:hover {
+  background-color: rgba(239, 68, 68, 0.24);
+}
+
+:root[data-theme="midnight"] .te-theme-option-active {
+  background-color: #1b263d;
+  --tw-ring-color: rgba(56, 189, 248, 0.45);
+}
+
+dialog.te-dialog,
+dialog.te-drawer {
+  background-color: var(--te-surface);
+  border-color: var(--te-border-subtle);
+  color: var(--te-ink-ui);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) {
+  color: var(--te-ink-ui);
+}
+
+/* Form controls inside all themed views, menus, modals & drawers */
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  background-color: var(--te-surface-input);
+  border-color: var(--te-border-strong);
+  color: var(--te-ink-primary);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea)::placeholder {
+  color: var(--te-ink-muted);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):focus {
+  border-color: var(--te-brand-primary);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer)
+  :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--te-brand-primary);
+}
+
+/* Neutral surfaces across all themes (excluding classic header) */
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-white,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#FCFCFC\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#FAFBFB\] {
+  background-color: var(--te-surface);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F8FAFC\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F9FAFB\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F7F8FA\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F6F7F8\] {
+  background-color: var(--te-surface-muted);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F3F4F6\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F0F2F5\] {
+  background-color: var(--te-surface-elevated);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .hover\:bg-\[\#F8FAFC\]:hover,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .hover\:bg-\[\#F9FAFB\]:hover,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .hover\:bg-\[\#F3F4F6\]:hover,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .hover\:bg-black\/\[0\.03\]:hover,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .hover\:bg-black\/\[0\.04\]:hover {
+  background-color: var(--te-hover-bg);
+}
+
+/* Neutral typography across all themes */
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#111827\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#16181D\] {
+  color: var(--te-ink-primary);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#1F2937\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#374151\] {
+  color: var(--te-ink-ui);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#4B5563\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#4A5568\] {
+  color: var(--te-ink-secondary);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#6B7280\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#667085\] {
+  color: var(--te-ink-muted);
+}
+
+/* Neutral borders & dividers across all themes */
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#E5E7EB\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#E5E7EB\]\/80 {
+  border-color: var(--te-border-subtle);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#D1D5DB\] {
+  border-color: var(--te-border-strong);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#EEF1F4\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#F0F2F5\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .divide-\[\#EEF1F4\] > :not(:last-child),
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .divide-\[\#F0F2F5\] > :not(:last-child),
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .divide-\[\#F3F5F7\] > :not(:last-child) {
+  border-color: var(--te-border-row);
+}
+
+/* Brand accent adaptation across Classic, Wooden, Charcoal, Midnight, Sage & Indigo */
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#EFF6FF\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#EFF6FF\]\/60,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#EFF6FF\]\/45,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#EFF6FF\]\/65,
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#DBEAFE\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#DBEAFE\]\/70 {
+  background-color: var(--te-brand-tint);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#BFDBFE\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#DBEAFE\] {
+  border-color: var(--te-brand-border);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#0A66FF\] {
+  border-color: var(--te-brand-primary);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#0A66FF\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#1D4ED8\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#1E40AF\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#0052CC\] {
+  color: var(--te-brand-ink);
+}
+
+/* Semantic feedback notices & banners inside modals, drawers, menus, and pages */
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#FEF2F2\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#FEF2F2\]\/55 {
+  background-color: var(--te-danger-bg);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#FECACA\] {
+  border-color: var(--te-danger-border);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#B91C1C\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#991B1B\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#7F1D1D\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#DC2626\] {
+  color: var(--te-danger-ink);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#F0FDF4\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#ECFDF3\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#ECFDF5\] {
+  background-color: var(--te-success-bg);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#BBF7D0\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#A7F3D0\] {
+  border-color: var(--te-success-border);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#166534\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#15803D\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#047857\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#14532D\] {
+  color: var(--te-success-ink);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .bg-\[\#FFFBEB\] {
+  background-color: var(--te-warn-bg);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .border-\[\#FDE68A\] {
+  border-color: var(--te-warn-border);
+}
+
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#92400E\],
+:is(.te-pane, .te-page, .te-menu-surface, dialog.te-dialog, dialog.te-drawer) .text-\[\#B45309\] {
+  color: var(--te-warn-ink);
 }

@@ -227,7 +227,7 @@ export function DashboardPage({
     : []
 
   return (
-    <main className="te-dash-page flex-1 min-h-0 overflow-y-auto">
+    <main className="te-dash-page te-page flex-1 min-h-0 overflow-y-auto">
       <div className="max-w-[1480px] mx-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4">
         {/* Dashboard Header */}
         <section
