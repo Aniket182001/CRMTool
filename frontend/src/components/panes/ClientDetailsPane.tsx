@@ -1,11 +1,18 @@
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { ApiError } from '../../api/client'
-import { addCourseToCatalog, archiveLead, restoreLead, updateLead } from '../../api/leads'
+import {
+  addCourseToCatalog,
+  archiveLead,
+  listLeadServices,
+  restoreLead,
+  updateLead,
+} from '../../api/leads'
 import {
   LEAD_OCCUPATIONS,
   LEAD_SERVICE_TYPES,
   type Lead,
   type LeadOccupation,
+  type LeadServiceItem,
   type LeadUpdate,
 } from '../../types/lead'
 import type { TemplateChannel } from '../../types/template'
@@ -43,6 +50,7 @@ interface ClientDetailsPaneProps {
   lead: Lead | null
   memberNameById: Record<string, string>
   membersError?: string | null
+  servicesRefreshNonce?: number
   onRetryMembers?: () => void
   courseSuggestions?: string[]
   sourceSuggestions?: string[]
@@ -121,7 +129,6 @@ interface EditDraft {
   country: string
   address: string
   postal_code: string
-  notes: string
 }
 
 function toEditDraft(lead: Lead): EditDraft {
@@ -147,7 +154,6 @@ function toEditDraft(lead: Lead): EditDraft {
     country: lead.country ?? '',
     address: lead.address ?? '',
     postal_code: lead.postal_code ?? '',
-    notes: lead.notes ?? '',
   }
 }
 
@@ -387,71 +393,8 @@ function LeadEditForm({
           />
         </div>
 
-        <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
-          <SectionHeading>Occupation &amp; Service</SectionHeading>
-          <div className="space-y-1">
-            <label htmlFor="edit-occupation" className="text-[11.5px] font-medium text-[#4B5563]">
-              Occupation
-            </label>
-            <select
-              id="edit-occupation"
-              name="occupation"
-              value={draft.occupation}
-              onChange={(e) => updateField('occupation', e.target.value as LeadOccupation | '')}
-              disabled={isSaving}
-              className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
-            >
-              <option value="">Select occupation</option>
-              {LEAD_OCCUPATIONS.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {showStudentFields && (
-            <>
-              <EditField
-                id="edit-degree-field"
-                name="degree_field"
-                label="Degree and Field of Study"
-                value={draft.degree_field}
-                onChange={(v) => updateField('degree_field', v)}
-                disabled={isSaving}
-              />
-              <EditField
-                id="edit-company"
-                name="company_institute"
-                label="Univ/Inst"
-                value={draft.company_institute}
-                onChange={(v) => updateField('company_institute', v)}
-                disabled={isSaving}
-              />
-            </>
-          )}
-
-          {showWorkFields && (
-            <>
-              <EditField
-                id="edit-company"
-                name="company_institute"
-                label={getCompanyFieldLabel(draft.occupation)}
-                value={draft.company_institute}
-                onChange={(v) => updateField('company_institute', v)}
-                disabled={isSaving}
-              />
-              <EditField
-                id="edit-role"
-                name="role"
-                label="Role"
-                value={draft.role}
-                onChange={(v) => updateField('role', v)}
-                disabled={isSaving}
-              />
-            </>
-          )}
-
+        <div className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
+          <SectionHeading>Programs &amp; Services</SectionHeading>
           <div className="space-y-1">
             <label htmlFor="edit-service-type" className="text-[11.5px] font-medium text-[#4B5563]">
               Service Type
@@ -520,6 +463,72 @@ function LeadEditForm({
               disabled={isSaving}
             />
           )}
+        </div>
+
+        <div className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2.5">
+          <SectionHeading>Occupation</SectionHeading>
+          <div className="space-y-1">
+            <label htmlFor="edit-occupation" className="text-[11.5px] font-medium text-[#4B5563]">
+              Occupation
+            </label>
+            <select
+              id="edit-occupation"
+              name="occupation"
+              value={draft.occupation}
+              onChange={(e) => updateField('occupation', e.target.value as LeadOccupation | '')}
+              disabled={isSaving}
+              className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] transition-colors disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed"
+            >
+              <option value="">Select occupation</option>
+              {LEAD_OCCUPATIONS.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {showStudentFields && (
+            <>
+              <EditField
+                id="edit-degree-field"
+                name="degree_field"
+                label="Degree and Field of Study"
+                value={draft.degree_field}
+                onChange={(v) => updateField('degree_field', v)}
+                disabled={isSaving}
+              />
+              <EditField
+                id="edit-company"
+                name="company_institute"
+                label="Univ/Inst"
+                value={draft.company_institute}
+                onChange={(v) => updateField('company_institute', v)}
+                disabled={isSaving}
+              />
+            </>
+          )}
+
+          {showWorkFields && (
+            <>
+              <EditField
+                id="edit-company"
+                name="company_institute"
+                label={getCompanyFieldLabel(draft.occupation)}
+                value={draft.company_institute}
+                onChange={(v) => updateField('company_institute', v)}
+                disabled={isSaving}
+              />
+              <EditField
+                id="edit-role"
+                name="role"
+                label="Role"
+                value={draft.role}
+                onChange={(v) => updateField('role', v)}
+                disabled={isSaving}
+              />
+            </>
+          )}
 
           <div className="space-y-1">
             <label htmlFor="edit-source" className="text-[11.5px] font-medium text-[#4B5563]">
@@ -587,24 +596,6 @@ function LeadEditForm({
             disabled={isSaving}
           />
         </div>
-
-        <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-2">
-          <label
-            htmlFor="edit-notes"
-            className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4B5563] pb-2 border-b border-[#EEF1F4]"
-          >
-            Static Note
-          </label>
-          <textarea
-            id="edit-notes"
-            name="notes"
-            rows={3}
-            value={draft.notes}
-            onChange={(e) => updateField('notes', e.target.value)}
-            disabled={isSaving}
-            className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 py-1.5 text-[12.5px] text-[#111827] resize-y transition-colors"
-          />
-        </div>
       </div>
 
       <div className="shrink-0 bg-white border-t border-[#E5E7EB] px-4 py-2.5 flex items-center justify-end gap-2">
@@ -619,7 +610,7 @@ function LeadEditForm({
         <button
           type="submit"
           disabled={isSaving}
-          className="te-btn rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold text-white bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 disabled:opacity-60 transition-all cursor-pointer"
+          className="te-btn te-btn-accent rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold text-white bg-[linear-gradient(135deg,#1FA2FF_0%,#0A66FF_100%)] shadow-[0_3px_10px_rgba(10,102,255,0.22)] hover:brightness-95 disabled:opacity-60 transition-all cursor-pointer"
         >
           {isSaving ? 'Saving...' : 'Save changes'}
         </button>
@@ -632,6 +623,7 @@ export function ClientDetailsPane({
   lead,
   memberNameById,
   membersError,
+  servicesRefreshNonce = 0,
   onRetryMembers,
   courseSuggestions = [],
   sourceSuggestions = [],
@@ -658,6 +650,47 @@ export function ClientDetailsPane({
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false)
   const [isPaymentSaving, setIsPaymentSaving] = useState(false)
   const [paymentModalError, setPaymentModalError] = useState<string | null>(null)
+  const [servicesState, setServicesState] = useState<{
+    key: string
+    items: LeadServiceItem[]
+    error: string | null
+  }>({
+    key: '',
+    items: [],
+    error: null,
+  })
+
+  const servicesQueryKey = lead
+    ? `${lead.id}:${lead.updated_at}:${servicesRefreshNonce}`
+    : ''
+
+  useEffect(() => {
+    if (!lead) return
+    const controller = new AbortController()
+    const currentKey = servicesQueryKey
+
+    listLeadServices(lead.id, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setServicesState({ key: currentKey, items: res.items, error: null })
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        setServicesState((prev) => ({
+          key: currentKey,
+          items: prev.key.startsWith(`${lead.id}:`) ? prev.items : [],
+          error: getErrorMessage(err, 'Unable to load assigned programs or services.'),
+        }))
+      })
+
+    return () => controller.abort()
+  }, [lead, servicesQueryKey])
+
+  const isServicesLoading = Boolean(lead) && servicesState.key !== servicesQueryKey
+  const assignedServices =
+    lead && servicesState.key.startsWith(`${lead.id}:`) ? servicesState.items : []
+  const assignedServicesError =
+    servicesState.key === servicesQueryKey ? servicesState.error : null
 
   const containerClass =
     variant === 'sidebar'
@@ -908,6 +941,56 @@ export function ClientDetailsPane({
             )}
           </section>
 
+          <section
+            aria-label="Programs and Services"
+            className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#EEF1F4]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4B5563]">
+                Programs &amp; Services
+              </h3>
+              <span className="rounded-md border border-[#E5E7EB] bg-[#F8FAFC] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#4B5563] tabular-nums">
+                {assignedServices.length}
+              </span>
+            </div>
+
+            <dl className="divide-y divide-[#F3F5F7] mb-2.5">
+              <DetailRow label="Service Type" value={lead.service_type} />
+              {(lead.service_type === 'Corporate' || Boolean(lead.service_name)) && (
+                <DetailRow label="Service Name" value={lead.service_name} />
+              )}
+              {(lead.service_type === 'Training' ||
+                (Boolean(lead.course) && !getLeadDegreeFieldDisplay(lead))) && (
+                <DetailRow label="Course Name" value={lead.course} />
+              )}
+            </dl>
+
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[#6B7280] mb-1.5">
+              Assigned Programs &amp; Services
+            </p>
+
+            {assignedServicesError ? (
+              <p className="text-[12px] text-[#B91C1C]">{assignedServicesError}</p>
+            ) : isServicesLoading && assignedServices.length === 0 ? (
+              <p className="text-[12px] text-[#6B7280]">Loading programs &amp; services...</p>
+            ) : assignedServices.length === 0 ? (
+              <p className="text-[12px] text-[#6B7280]">
+                No programs or services assigned yet.
+              </p>
+            ) : (
+              <ul className="space-y-1.5">
+                {assignedServices.map((svc) => (
+                  <li
+                    key={svc.id}
+                    className="rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[12.5px] font-medium text-[#111827] leading-snug break-words"
+                  >
+                    {svc.service_name}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
           {isAdmin && (
             <section
               aria-label="Payment Tracking"
@@ -985,7 +1068,7 @@ export function ClientDetailsPane({
           )}
 
           <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
-            <SectionHeading>Occupation &amp; Service</SectionHeading>
+            <SectionHeading>Occupation</SectionHeading>
             <dl className="divide-y divide-[#F3F5F7]">
               <DetailRow label="Occupation" value={lead.occupation} />
               {isStudentOccupation(lead.occupation) && (
@@ -1019,14 +1102,6 @@ export function ClientDetailsPane({
                     {lead.role && <DetailRow label="Role" value={lead.role} />}
                   </>
                 )}
-              <DetailRow label="Service Type" value={lead.service_type} />
-              {(lead.service_type === 'Corporate' || Boolean(lead.service_name)) && (
-                <DetailRow label="Service Name" value={lead.service_name} />
-              )}
-              {(lead.service_type === 'Training' ||
-                (Boolean(lead.course) && !getLeadDegreeFieldDisplay(lead))) && (
-                <DetailRow label="Course Name" value={lead.course} />
-              )}
               <DetailRow label="Source" value={lead.source_project} />
             </dl>
           </section>
@@ -1040,17 +1115,6 @@ export function ClientDetailsPane({
               <DetailRow label="Address" value={lead.address} />
               <DetailRow label="Pin" value={lead.postal_code} />
             </dl>
-          </section>
-
-          <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)]">
-            <SectionHeading>Static Note</SectionHeading>
-            <div
-              className={`rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words ${
-                lead.notes ? 'text-[#1F2937]' : 'text-[#6B7280]'
-              }`}
-            >
-              {lead.notes?.trim() ? lead.notes : 'No static notes recorded.'}
-            </div>
           </section>
 
           <section className="te-card-surface rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,39,0.03)] space-y-3">

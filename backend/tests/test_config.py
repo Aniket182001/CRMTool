@@ -245,3 +245,10 @@ def test_create_application_disables_docs_in_production(monkeypatch):
     assert prod_app.redoc_url is None
     assert prod_app.openapi_url is None
 
+
+def test_default_session_expiry_is_eight_hours(monkeypatch):
+    """Default login session duration is 480 minutes (8 hours)."""
+    monkeypatch.delenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", raising=False)
+    default_settings = Settings(_env_file=None)
+    assert default_settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES == 480
+

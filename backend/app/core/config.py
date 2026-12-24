@@ -57,7 +57,7 @@ class Settings(BaseSettings):
 
     # JWT configuration
     JWT_ALGORITHM: str = "HS256"
-    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
 
     # Strict HttpOnly Cookie + Signed Double-Submit CSRF configuration
     AUTH_COOKIE_NAME: str = "trackedge_auth_token"

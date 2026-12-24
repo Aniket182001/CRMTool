@@ -82,6 +82,7 @@ export function WorkspaceShell() {
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc')
 
   const [leadsNonce, setLeadsNonce] = useState(0)
+  const [servicesNonce, setServicesNonce] = useState(0)
   const [metricsNonce, setMetricsNonce] = useState(0)
   const [membersNonce, setMembersNonce] = useState(0)
   const [archivedCountNonce, setArchivedCountNonce] = useState(0)
@@ -900,7 +901,10 @@ export function WorkspaceShell() {
               ownerName={selectedOwnerName}
               serviceTypeSuggestions={serviceTypes}
               onLeadUpdated={handleLeadUpdated}
-              onServiceAdded={() => setLeadsNonce((n) => n + 1)}
+              onServiceAdded={() => {
+                setLeadsNonce((n) => n + 1)
+                setServicesNonce((n) => n + 1)
+              }}
               onLeadNotFound={handleLeadNotFound}
               onOpenDetailsDrawer={
                 viewport === 'md' ? () => setIsDetailsDrawerOpen(true) : undefined
@@ -924,6 +928,7 @@ export function WorkspaceShell() {
               lead={selectedLead}
               memberNameById={memberNameById}
               membersError={membersError}
+              servicesRefreshNonce={servicesNonce}
               onRetryMembers={() => setMembersNonce((n) => n + 1)}
               courseSuggestions={courseSuggestions}
               sourceSuggestions={sourceSuggestions}
@@ -950,6 +955,7 @@ export function WorkspaceShell() {
             lead={selectedLead}
             memberNameById={memberNameById}
             membersError={membersError}
+            servicesRefreshNonce={servicesNonce}
             onRetryMembers={() => setMembersNonce((n) => n + 1)}
             courseSuggestions={courseSuggestions}
             sourceSuggestions={sourceSuggestions}

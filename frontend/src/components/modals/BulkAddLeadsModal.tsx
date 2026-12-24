@@ -5,6 +5,7 @@ import {
   listBulkImportActiveUsers,
   previewBulkLeadsWorkbook,
 } from '../../api/bulkImport'
+import { listLeadCourses } from '../../api/leads'
 import type {
   BulkActiveUserOption,
   BulkImportCommitResponse,
@@ -12,10 +13,12 @@ import type {
   BulkLeadCommitItemRequest,
   BulkLeadShareGrantInput,
 } from '../../types/bulkImport'
-import type { LeadPermission } from '../../types/lead'
+import { LEAD_SERVICE_TYPES, type LeadPermission } from '../../types/lead'
+import { findMatchingCatalogCourse } from '../../utils/diff'
 import { getErrorMessage } from '../../utils/errors'
 import { CloseIcon, DownloadIcon, UploadIcon } from '../common/Icons'
 import { ModalDialog } from '../common/ModalDialog'
+import { SearchableCourseInput } from '../common/SearchableCourseInput'
 
 interface BulkAddLeadsModalProps {
   open: boolean
@@ -27,6 +30,12 @@ interface BulkAddLeadsModalProps {
 interface RowAssignment {
   ownerId: string
   shares: BulkLeadShareGrantInput[]
+}
+
+interface RowServiceOverride {
+  service_type: string | null
+  course: string | null
+  service_name: string | null
 }
 
 function BulkAddLeadsBody({
@@ -49,6 +58,12 @@ function BulkAddLeadsBody({
 
   const [selectedRowNumbers, setSelectedRowNumbers] = useState<Set<number>>(new Set())
   const [assignments, setAssignments] = useState<Record<number, RowAssignment>>({})
+  const [serviceOverrides, setServiceOverrides] = useState<Record<number, RowServiceOverride>>({})
+
+  const [courseCatalog, setCourseCatalog] = useState<string[]>([])
+  const [bulkServiceType, setBulkServiceType] = useState<string>('')
+  const [bulkCourse, setBulkCourse] = useState<string>('')
+  const [bulkServiceName, setBulkServiceName] = useState<string>('')
 
   const [bulkSingleOwnerId, setBulkSingleOwnerId] = useState(currentUserId)
   const [distributeOwnerIds, setDistributeOwnerIds] = useState<string[]>([])
@@ -86,6 +101,14 @@ function BulkAddLeadsBody({
       .catch((err) => {
         if (controller.signal.aborted) return
         setUsersError(getErrorMessage(err, 'Unable to load active system users.'))
+      })
+    listLeadCourses(controller.signal)
+      .then((courses) => {
+        if (controller.signal.aborted) return
+        setCourseCatalog(courses)
+      })
+      .catch(() => {
+        // Non-fatal; SearchableCourseInput still lets admin add courses if needed.
       })
     return () => controller.abort()
   }, [currentUserId])
@@ -158,6 +181,7 @@ function BulkAddLeadsBody({
         }
       }
       setAssignments(nextAssignments)
+      setServiceOverrides({})
       setSelectedRowNumbers(nextSelected)
       setRowShareDraft({})
     } catch (err) {
@@ -326,6 +350,77 @@ function BulkAddLeadsBody({
     setBulkActionNotice(`Cleared shared access grants on ${selectedRowNumbers.size} selected lead(s).`)
   }
 
+  const matchedBulkCourse = useMemo(
+    () => findMatchingCatalogCourse(bulkCourse, courseCatalog),
+    [bulkCourse, courseCatalog],
+  )
+
+  const canApplyBulkService =
+    selectedRowNumbers.size > 0 &&
+    ((bulkServiceType === 'Training' && Boolean(matchedBulkCourse)) ||
+      (bulkServiceType === 'Corporate' && bulkServiceName.trim().length > 0))
+
+  function handleApplyServiceToSelected() {
+    if (!preview || selectedRowNumbers.size === 0) return
+
+    let nextOverride: RowServiceOverride
+    let summaryLabel: string
+
+    if (bulkServiceType === 'Training') {
+      if (!matchedBulkCourse) {
+        setBulkActionNotice('Select an existing course or add it to the catalogue first.')
+        return
+      }
+      nextOverride = {
+        service_type: 'Training',
+        course: matchedBulkCourse,
+        service_name: null,
+      }
+      summaryLabel = `Training · ${matchedBulkCourse}`
+    } else if (bulkServiceType === 'Corporate') {
+      const trimmedService = bulkServiceName.trim()
+      if (!trimmedService) {
+        setBulkActionNotice('Enter a corporate service name before applying.')
+        return
+      }
+      nextOverride = {
+        service_type: 'Corporate',
+        course: null,
+        service_name: trimmedService,
+      }
+      summaryLabel = `Corporate · ${trimmedService}`
+    } else {
+      return
+    }
+
+    setServiceOverrides((prev) => {
+      const next = { ...prev }
+      for (const rowNum of selectedRowNumbers) {
+        next[rowNum] = nextOverride
+      }
+      return next
+    })
+    setBulkActionNotice(
+      `Assigned ${summaryLabel} to ${selectedRowNumbers.size} selected lead(s).`,
+    )
+  }
+
+  function handleClearServiceOnSelected() {
+    if (selectedRowNumbers.size === 0) return
+    setServiceOverrides((prev) => {
+      const next = { ...prev }
+      for (const rowNum of selectedRowNumbers) {
+        next[rowNum] = {
+          service_type: null,
+          course: null,
+          service_name: null,
+        }
+      }
+      return next
+    })
+    setBulkActionNotice(`Cleared service/course on ${selectedRowNumbers.size} selected lead(s).`)
+  }
+
   async function handleCommitImport() {
     if (!preview || !preview.can_import || isCommitting) return
     setCommitError(null)
@@ -333,6 +428,7 @@ function BulkAddLeadsBody({
     const commitRows: BulkLeadCommitItemRequest[] = preview.rows.map((row) => {
       const assignment = assignments[row.row_number]
       const ownerId = assignment?.ownerId || currentUserId
+      const serviceOverride = serviceOverrides[row.row_number]
       return {
         row_number: row.row_number,
         first_name: row.first_name ?? '',
@@ -344,9 +440,9 @@ function BulkAddLeadsBody({
         degree_field: row.degree_field,
         company_institute: row.company_institute,
         role: row.role,
-        service_type: row.service_type,
-        course: row.course,
-        service_name: row.service_name,
+        service_type: serviceOverride ? serviceOverride.service_type : row.service_type,
+        course: serviceOverride ? serviceOverride.course : row.course,
+        service_name: serviceOverride ? serviceOverride.service_name : row.service_name,
         source_project: row.source_project,
         status: row.status,
         next_follow_up: row.next_follow_up,
@@ -747,6 +843,94 @@ function BulkAddLeadsBody({
                       </div>
                     </div>
 
+                    <div className="rounded-lg border border-[#E5E7EB] bg-white p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-semibold text-[#111827]">
+                          Assign Service or Course to Selected Leads
+                        </span>
+                        <span className="text-[11px] text-[#6B7280]">
+                          Applies to all checked rows ({selectedRowNumbers.size})
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-[180px_1fr_auto] gap-2 items-center">
+                        <select
+                          aria-label="Bulk service type"
+                          value={bulkServiceType}
+                          onChange={(e) => {
+                            const nextType = e.target.value
+                            setBulkServiceType(nextType)
+                            if (nextType === 'Training') {
+                              setBulkServiceName('')
+                            } else if (nextType === 'Corporate') {
+                              setBulkCourse('')
+                            } else {
+                              setBulkCourse('')
+                              setBulkServiceName('')
+                            }
+                          }}
+                          className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[12px] text-[#111827]"
+                        >
+                          <option value="">Select service type</option>
+                          {LEAD_SERVICE_TYPES.map((item) => (
+                            <option key={item} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                        </select>
+
+                        {bulkServiceType === 'Training' ? (
+                          <SearchableCourseInput
+                            id="bulk-import-course"
+                            name="bulk_course"
+                            value={bulkCourse}
+                            onChange={setBulkCourse}
+                            courses={courseCatalog}
+                            canAddCourse
+                            onCourseAdded={(created) =>
+                              setCourseCatalog((prev) =>
+                                prev.includes(created) ? prev : [...prev, created].sort(),
+                              )
+                            }
+                            placeholder="Search or select course name"
+                            inputClassName="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[12px] text-[#111827]"
+                          />
+                        ) : bulkServiceType === 'Corporate' ? (
+                          <input
+                            type="text"
+                            aria-label="Bulk corporate service name"
+                            value={bulkServiceName}
+                            onChange={(e) => setBulkServiceName(e.target.value)}
+                            maxLength={120}
+                            placeholder="Enter corporate service name"
+                            className="te-input w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[12px] text-[#111827]"
+                          />
+                        ) : (
+                          <div className="text-[11.5px] text-[#6B7280] px-1">
+                            Choose Training (course) or Corporate (service) to assign across selected leads.
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!canApplyBulkService}
+                            onClick={handleApplyServiceToSelected}
+                            className="te-btn rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-[11.5px] font-semibold text-[#0A66FF] hover:brightness-95 disabled:opacity-45 cursor-pointer"
+                          >
+                            Apply to Selected
+                          </button>
+                          <button
+                            type="button"
+                            disabled={selectedRowNumbers.size === 0}
+                            onClick={handleClearServiceOnSelected}
+                            className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11.5px] text-[#4B5563] hover:bg-[#F8FAFC] disabled:opacity-45 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-[#4B5563]">Owner split:</span>
@@ -817,6 +1001,16 @@ function BulkAddLeadsBody({
                         const fullName = [row.first_name, row.last_name]
                           .filter(Boolean)
                           .join(' ') || '—'
+                        const serviceOverride = serviceOverrides[row.row_number]
+                        const displayServiceType = serviceOverride
+                          ? serviceOverride.service_type
+                          : row.service_type
+                        const displayCourse = serviceOverride
+                          ? serviceOverride.course
+                          : row.course
+                        const displayServiceName = serviceOverride
+                          ? serviceOverride.service_name
+                          : row.service_name
 
                         return (
                           <tr
@@ -842,8 +1036,8 @@ function BulkAddLeadsBody({
                               </div>
                               <div className="text-[11px] text-[#6B7280]">
                                 {[
-                                  row.service_type,
-                                  row.course || row.service_name,
+                                  displayServiceType,
+                                  displayCourse || displayServiceName,
                                   row.source_project,
                                 ]
                                   .filter(Boolean)

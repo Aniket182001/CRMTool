@@ -80,7 +80,6 @@ function AddLeadModalBody({
   const [country, setCountry] = useState('')
   const [postalCode, setPostalCode] = useState('')
   const [address, setAddress] = useState('')
-  const [notes, setNotes] = useState('')
   const [paymentStatus, setPaymentStatus] = useState<LeadPaymentStatus>('FULL')
   const [paidAmountInput, setPaidAmountInput] = useState('')
   const [remainingAmountInput, setRemainingAmountInput] = useState('')
@@ -183,7 +182,6 @@ function AddLeadModalBody({
         country: optionalTrim(country),
         postal_code: optionalTrim(postalCode),
         address: optionalTrim(address),
-        notes: optionalTrim(notes),
       }
 
       const created = await createLead(payload)
@@ -697,22 +695,6 @@ function AddLeadModalBody({
                 rows={2}
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                disabled={isSubmitting}
-                className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px] resize-y"
-                style={{ borderColor: 'var(--te-border-subtle)' }}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="add-notes" className="block text-[12px] font-medium">
-                Static Note
-              </label>
-              <textarea
-                id="add-notes"
-                name="notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
                 disabled={isSubmitting}
                 className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px] resize-y"
                 style={{ borderColor: 'var(--te-border-subtle)' }}
