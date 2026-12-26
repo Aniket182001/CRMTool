@@ -718,8 +718,10 @@ export function ClientDetailsPane({
 
   const permission = lead.current_user_permission
   const isAdmin = permission === 'ADMIN'
-  const canEditFields = permission !== 'VIEW'
-  const canManageGovernance = permission === 'ADMIN' || permission === 'OWNER'
+  const isEnrolledLockedForMember = !isAdmin && lead.status === 'Enrolled'
+  const canEditFields = permission !== 'VIEW' && !isEnrolledLockedForMember
+  const canManageGovernance =
+    (permission === 'ADMIN' || permission === 'OWNER') && !isEnrolledLockedForMember
   const overdue = !lead.archived_at && isFollowUpOverdue(lead.next_follow_up)
 
   const phoneLockBadge = !isAdmin ? (
@@ -807,6 +809,15 @@ export function ClientDetailsPane({
           </h2>
           <div className="flex items-center gap-1.5">
             {permission && <PermissionBadge permission={permission} />}
+            {isEnrolledLockedForMember && (
+              <span
+                title="Enrolled leads are locked. Only admins of the system can edit or change status."
+                className="inline-flex items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#92400E]"
+              >
+                <LockIcon className="h-3 w-3 shrink-0" />
+                Locked
+              </span>
+            )}
             {canEditFields && !isEditing && (
               <button
                 type="button"
@@ -851,9 +862,15 @@ export function ClientDetailsPane({
             <span>Read-only access on this lead</span>
           </div>
         )}
+        {isEnrolledLockedForMember && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-[11.5px] text-[#92400E]">
+            <LockIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>Enrolled — locked for members (Admin edit only)</span>
+          </div>
+        )}
       </div>
 
-      {isEditing ? (
+      {isEditing && canEditFields ? (
         <LeadEditForm
           key={leadStateKey}
           lead={lead}
@@ -1150,6 +1167,16 @@ export function ClientDetailsPane({
                 )}
               </dl>
             </div>
+
+            {isEnrolledLockedForMember && (
+              <div className="pt-2.5 border-t border-[#EEF1F4] flex items-start gap-2 text-[11.5px] text-[#92400E]">
+                <LockIcon className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Enrolled lead &mdash; editing, status changes, transfer, and archiving are locked
+                  for members. Only admins can modify this lead.
+                </span>
+              </div>
+            )}
 
             {canManageGovernance && (
               <div className="space-y-2 pt-2.5 border-t border-[#EEF1F4]">

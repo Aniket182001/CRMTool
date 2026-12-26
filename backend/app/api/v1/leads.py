@@ -548,18 +548,13 @@ async def create_lead(
         )
     )
     if not is_admin:
-        if body.status == LeadStatus.ENROLLED:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only admins of the system are permitted to enroll leads",
-            )
         if has_payment_fields:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only admins of the system are permitted to set payment details",
             )
 
-    if body.status == LeadStatus.ENROLLED and body.payment_status is None:
+    if is_admin and body.status == LeadStatus.ENROLLED and body.payment_status is None:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Specify whether payment is 100% complete or has an amount remaining when enrolling a lead.",
@@ -1639,10 +1634,10 @@ async def update_lead(
         if new_status_val != old_status:
             status_changed = True
 
-    if not is_admin and "status" in update_data and new_status_val == LeadStatus.ENROLLED.value and old_status != LeadStatus.ENROLLED.value:
+    if not is_admin and old_status == LeadStatus.ENROLLED.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only admins of the system are permitted to enroll leads",
+            detail="Enrolled leads are locked. Only admins of the system can edit or change the status of an enrolled lead.",
         )
 
     if (
@@ -2155,6 +2150,12 @@ async def transfer_lead_ownership(
     db: AsyncSession = Depends(get_db),
 ) -> LeadResponse:
     """Transfer ownership of a lead to another active user in the system."""
+    if membership.role != OrgRole.ADMIN.value and lead.status == LeadStatus.ENROLLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrolled leads are locked. Only admins of the system can transfer an enrolled lead.",
+        )
+
     target_mem_stmt = (
         select(OrganizationMembership, User)
         .join(User, OrganizationMembership.user_id == User.id)
@@ -2268,6 +2269,12 @@ async def archive_lead(
     - Preserves all lead attributes, owner_id, and LeadAccess sharing grants.
     - Transactionally logs a 'lead_archived' activity event.
     """
+    if membership.role != OrgRole.ADMIN.value and lead.status == LeadStatus.ENROLLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrolled leads are locked. Only admins of the system can archive an enrolled lead.",
+        )
+
     if lead.archived_at is not None:
         # Already archived; idempotent return without duplicate activity log
         return await _serialize_lead(lead, current_user, membership, db)
@@ -2338,6 +2345,12 @@ async def restore_lead(
     - Preserves all lead attributes, owner_id, and LeadAccess sharing grants.
     - Transactionally logs a 'lead_restored' activity event.
     """
+    if membership.role != OrgRole.ADMIN.value and lead.status == LeadStatus.ENROLLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrolled leads are locked. Only admins of the system can restore an enrolled lead.",
+        )
+
     if lead.archived_at is None:
         # Already active; idempotent return without duplicate activity log
         return await _serialize_lead(lead, current_user, membership, db)
@@ -2645,10 +2658,17 @@ async def list_lead_services(
 async def add_lead_service(
     body: LeadServiceCreate,
     lead: Lead = Depends(require_lead_edit),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadServiceItemResponse:
     """Assign another service, course, or product to a lead and record it in lead_services."""
+    if membership.role != OrgRole.ADMIN.value and lead.status == LeadStatus.ENROLLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrolled leads are locked. Only admins of the system can edit or modify services on an enrolled lead.",
+        )
+
     if lead.archived_at is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2713,10 +2733,17 @@ async def add_lead_service(
 async def remove_lead_service(
     service_id: uuid.UUID,
     lead: Lead = Depends(require_lead_edit),
+    membership: OrganizationMembership = Depends(get_current_system_membership),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeadServiceDeleteResponse:
     """Remove an assigned service/product entry from a lead and sync lead.service_type."""
+    if membership.role != OrgRole.ADMIN.value and lead.status == LeadStatus.ENROLLED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrolled leads are locked. Only admins of the system can edit or modify services on an enrolled lead.",
+        )
+
     if lead.archived_at is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

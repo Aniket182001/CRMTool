@@ -1,4 +1,4 @@
-import { Fragment, type FormEvent, type KeyboardEvent, useEffect, useMemo, useState } from 'react'
+import { Fragment, type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useState } from 'react'
 import { ApiError } from '../../api/client'
 import {
   createLeadComment,
@@ -39,6 +39,7 @@ import {
   TrashIcon,
 } from '../common/Icons'
 import { PermissionBadge, StatusBadge } from '../common/StatusBadge'
+import { ModalDialog } from '../common/ModalDialog'
 import { AddServiceModal } from '../modals/AddServiceModal'
 import { type PaymentConfirmPayload, PaymentTrackingModal } from '../modals/PaymentTrackingModal'
 
@@ -87,6 +88,8 @@ function LeadActionComposer({
   const [notice, setNotice] = useState<string | null>(null)
   const [isEnrollPaymentOpen, setIsEnrollPaymentOpen] = useState(false)
   const [enrollPaymentError, setEnrollPaymentError] = useState<string | null>(null)
+  const [isMemberEnrollConfirmOpen, setIsMemberEnrollConfirmOpen] = useState(false)
+  const enrollConfirmTitleId = useId()
 
   if (syncedLeadKey !== leadSyncKey) {
     setSyncedLeadKey(leadSyncKey)
@@ -97,6 +100,7 @@ function LeadActionComposer({
   const isSystemAdmin = lead.current_user_permission === 'ADMIN'
   const canEdit = lead.current_user_permission !== 'VIEW'
   const isArchived = lead.archived_at !== null
+  const isEnrolledLockedForMember = !isSystemAdmin && lead.status === 'Enrolled'
   const leadDisplayName = lead.last_name ? `${lead.first_name} ${lead.last_name}` : lead.first_name
 
   function buildDraftSaveRequest(): {
@@ -106,19 +110,21 @@ function LeadActionComposer({
     hasComment: boolean
   } | null {
     const payload: LeadUpdate = {}
-    if (statusDraft !== lead.status) {
-      payload.status = statusDraft
-    }
+    if (!isEnrolledLockedForMember) {
+      if (statusDraft !== lead.status) {
+        payload.status = statusDraft
+      }
 
-    const nextIso = localInputToUtcIso(followUpDraft)
-    if (followUpDraft.trim() !== '' && nextIso === null) {
-      setError('Please enter a valid follow-up date and time.')
-      return null
-    }
+      const nextIso = localInputToUtcIso(followUpDraft)
+      if (followUpDraft.trim() !== '' && nextIso === null) {
+        setError('Please enter a valid follow-up date and time.')
+        return null
+      }
 
-    const originalLocal = utcIsoToLocalInput(lead.next_follow_up)
-    if (followUpDraft !== originalLocal) {
-      payload.next_follow_up = nextIso
+      const originalLocal = utcIsoToLocalInput(lead.next_follow_up)
+      if (followUpDraft !== originalLocal) {
+        payload.next_follow_up = nextIso
+      }
     }
 
     const trimmedComment = isArchived ? '' : content.trim()
@@ -132,9 +138,11 @@ function LeadActionComposer({
 
     if (!hasLeadChanges && !hasComment) {
       setNotice(
-        isArchived
-          ? 'No status or follow-up changes to save.'
-          : 'Add a comment or change status / follow-up to save.',
+        isEnrolledLockedForMember
+          ? 'Add a comment to post.'
+          : isArchived
+            ? 'No status or follow-up changes to save.'
+            : 'Add a comment or change status / follow-up to save.',
       )
       return null
     }
@@ -202,11 +210,11 @@ function LeadActionComposer({
     if (!built) return
 
     if (built.payload.status === 'Enrolled' && lead.status !== 'Enrolled') {
-      if (!isSystemAdmin) {
-        setError('Only admins of the system are permitted to enroll leads.')
-        return
+      if (isSystemAdmin) {
+        setIsEnrollPaymentOpen(true)
+      } else {
+        setIsMemberEnrollConfirmOpen(true)
       }
-      setIsEnrollPaymentOpen(true)
       return
     }
 
@@ -238,6 +246,24 @@ function LeadActionComposer({
     )
     if (ok) {
       setIsEnrollPaymentOpen(false)
+    }
+  }
+
+  async function handleConfirmMemberEnroll() {
+    if (isSubmitting) return
+    const built = buildDraftSaveRequest()
+    if (!built) {
+      setIsMemberEnrollConfirmOpen(false)
+      return
+    }
+    const ok = await executeSave(
+      built.payload,
+      built.trimmedComment,
+      built.hasLeadChanges,
+      built.hasComment,
+    )
+    if (ok) {
+      setIsMemberEnrollConfirmOpen(false)
     }
   }
 
@@ -287,21 +313,23 @@ function LeadActionComposer({
               setError(null)
               setNotice(null)
             }}
-            disabled={isSubmitting}
-            className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
+            disabled={isSubmitting || isEnrolledLockedForMember}
+            className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed transition-colors"
           >
-            {LEAD_STATUSES.map((status) => {
-              const restricted = status === 'Enrolled' && !isSystemAdmin && lead.status !== 'Enrolled'
-              return (
-                <option key={status} value={status} disabled={restricted}>
-                  {restricted ? `${status} (Admin only)` : status}
-                </option>
-              )
-            })}
+            {LEAD_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
           </select>
           {isSystemAdmin && statusDraft === 'Enrolled' && lead.status !== 'Enrolled' && (
             <p className="mt-1 text-[11px] font-medium text-[#047857]">
               Payment status will be prompted when you save.
+            </p>
+          )}
+          {!isSystemAdmin && statusDraft === 'Enrolled' && lead.status !== 'Enrolled' && (
+            <p className="mt-1 text-[11px] font-medium text-[#B45309]">
+              One-time action: enrolling locks this lead from further member edits.
             </p>
           )}
         </div>
@@ -314,7 +342,7 @@ function LeadActionComposer({
             >
               Next Follow Up
             </label>
-            {followUpDraft && (
+            {followUpDraft && !isEnrolledLockedForMember && (
               <button
                 type="button"
                 onClick={() => {
@@ -339,11 +367,20 @@ function LeadActionComposer({
               setError(null)
               setNotice(null)
             }}
-            disabled={isSubmitting}
-            className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] transition-colors"
+            disabled={isSubmitting || isEnrolledLockedForMember}
+            className="te-input h-[36px] w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] focus:bg-white px-2.5 text-[12.5px] text-[#111827] disabled:bg-[#F3F4F6] disabled:text-[#6B7280] disabled:cursor-not-allowed transition-colors"
           />
         </div>
       </div>
+
+      {isEnrolledLockedForMember && (
+        <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1.5 flex items-center gap-2 text-[11.5px] text-[#92400E]">
+          <LockIcon className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            Enrolled leads are locked for members — only an admin can edit details or change status.
+          </span>
+        </div>
+      )}
 
       {isArchived ? (
         <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pt-0.5">
@@ -383,7 +420,11 @@ function LeadActionComposer({
               onKeyDown={handleKeyDown}
               disabled={isSubmitting}
               aria-label="Comment or note"
-              placeholder="Add a call summary or note... (Ctrl/Cmd + Enter to save & post)"
+              placeholder={
+                isEnrolledLockedForMember
+                  ? 'Add a note or comment... (Ctrl/Cmd + Enter to post)'
+                  : 'Add a call summary or note... (Ctrl/Cmd + Enter to save & post)'
+              }
               aria-invalid={error ? 'true' : undefined}
               className={`te-input block w-full h-[36px] min-h-[36px] max-h-[160px] resize-y rounded-lg border bg-[#F8FAFC] focus:bg-white px-3 py-[7px] text-[12.5px] leading-[20px] text-[#111827] placeholder:text-[#6B7280] transition-colors ${
                 error ? 'border-[#DC2626]' : 'border-[#E5E7EB]'
@@ -395,7 +436,11 @@ function LeadActionComposer({
             disabled={isSubmitting}
             className="te-btn te-btn-dark ml-auto shrink-0 h-[36px] min-w-[124px] rounded-lg px-3.5 text-[12.5px] font-semibold text-white bg-[#16181D] hover:bg-[#272A33] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
           >
-            {isSubmitting ? 'Saving...' : 'Save & Post'}
+            {isSubmitting
+              ? 'Saving...'
+              : isEnrolledLockedForMember
+                ? 'Post Comment'
+                : 'Save & Post'}
           </button>
         </div>
       )}
@@ -428,6 +473,52 @@ function LeadActionComposer({
         }}
         onConfirm={handleConfirmEnrollPayment}
       />
+
+      <ModalDialog
+        open={isMemberEnrollConfirmOpen}
+        onClose={() => {
+          if (!isSubmitting) setIsMemberEnrollConfirmOpen(false)
+        }}
+        titleId={enrollConfirmTitleId}
+        maxWidthClass="max-w-md"
+        allowLightDismiss={!isSubmitting}
+      >
+        <div className="p-5 space-y-4">
+          <div className="space-y-1.5">
+            <h2
+              id={enrollConfirmTitleId}
+              className="text-[16px] font-semibold tracking-[-0.01em] text-[#111827]"
+            >
+              Confirm One-Time Enrollment
+            </h2>
+            <p className="text-[13px] leading-relaxed text-[#4B5563]">
+              Once you change <strong className="text-[#111827]">{leadDisplayName}</strong> to{' '}
+              <strong className="text-[#047857]">Enrolled</strong>, this lead will be{' '}
+              <strong className="text-[#111827]">locked for members</strong>. You will no longer
+              be able to edit lead details, services, or change its status &mdash; only an admin of
+              the system can make changes from that point.
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => setIsMemberEnrollConfirmOpen(false)}
+              className="te-btn rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#111827] hover:bg-[#F8FAFC] disabled:opacity-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleConfirmMemberEnroll()}
+              className="te-btn te-btn-accent rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold text-white bg-[#059669] hover:bg-[#047857] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {isSubmitting ? 'Enrolling...' : 'Confirm Enrollment'}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
     </>
   )
 }
@@ -567,7 +658,10 @@ export function ActivityConsolePane({
   const isOverdue = !lead.archived_at && isFollowUpOverdue(lead.next_follow_up)
   const totalPages = Math.max(1, Math.ceil(timelineState.total / TIMELINE_PAGE_SIZE))
   const canEdit = lead.current_user_permission !== 'VIEW'
+  const isSystemAdmin = lead.current_user_permission === 'ADMIN'
   const isArchived = lead.archived_at !== null
+  const isEnrolledLockedForMember = !isSystemAdmin && lead.status === 'Enrolled'
+  const canModifyServices = canEdit && !isArchived && !isEnrolledLockedForMember
 
   function handleTabChange(nextTab: ConsoleTab) {
     setActiveTab(nextTab)
@@ -619,7 +713,7 @@ export function ActivityConsolePane({
   }
 
   async function handleConfirmDeleteService(serviceId: string) {
-    if (deletingServiceId || !canEdit || isArchived) return
+    if (deletingServiceId || !canModifyServices) return
     setDeleteServiceError(null)
     setDeletingServiceId(serviceId)
     try {
@@ -762,7 +856,7 @@ export function ActivityConsolePane({
                 </span>
               </div>
 
-              {canEdit && !isArchived && (
+              {canModifyServices ? (
                 <button
                   type="button"
                   onClick={() => setIsAddServiceOpen(true)}
@@ -772,7 +866,12 @@ export function ActivityConsolePane({
                 >
                   <PlusIcon className="h-4 w-4" />
                 </button>
-              )}
+              ) : isEnrolledLockedForMember ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1 text-[11px] font-medium text-[#92400E]">
+                  <LockIcon className="h-3 w-3 shrink-0" />
+                  Locked (Admin only)
+                </span>
+              ) : null}
             </div>
 
             {isServicesLoading && servicesState.items.length === 0 ? (
@@ -802,7 +901,7 @@ export function ActivityConsolePane({
               <EmptyState
                 title="No services or courses yet"
                 description={
-                  canEdit && !isArchived
+                  canModifyServices
                     ? 'Click the + button above to add a service, course, or product for this lead.'
                     : 'No services or products have been assigned to this lead yet.'
                 }
@@ -897,7 +996,7 @@ export function ActivityConsolePane({
                                   {formatDisplayDateTime(svc.created_at)}
                                 </td>
                                 <td className="px-3.5 py-3 align-middle text-right whitespace-nowrap">
-                                  {canEdit && !isArchived ? (
+                                  {canModifyServices ? (
                                     !isConfirmingDelete ? (
                                       <button
                                         type="button"

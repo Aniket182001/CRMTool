@@ -4612,16 +4612,20 @@ async def test_lead_services_history_and_permissions(client: AsyncClient, db_ses
 
 
 @pytest.mark.asyncio
-async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, db_session: AsyncSession):
-    """Only org admins can enroll leads or manage payment tracking; payment fields validate and mask cleanly."""
+async def test_member_one_time_enrollment_lock_and_admin_payment_tracking(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """Members can enroll a lead once (without payment fields), locking it from further member edits; admins keep full status/edit/payment control."""
     org = await create_organization(db_session, "Admissions Payment Org")
     admin = await create_user(db_session, "Admin User")
     member_owner = await create_user(db_session, "Member Owner")
+    shared_editor = await create_user(db_session, "Shared Editor")
     await add_membership(db_session, org, admin, role="ADMIN")
     await add_membership(db_session, org, member_owner, role="MEMBER")
+    await add_membership(db_session, org, shared_editor, role="MEMBER")
 
-    # 1. Non-admin cannot create a lead with status='Enrolled' or payment fields
-    res_create_enroll_forbidden = await client.post(
+    # 1. Non-admin cannot create or update a lead with payment fields
+    res_create_enroll_pay_forbidden = await client.post(
         "/api/v1/leads",
         json={
             "first_name": "BlockedCreate",
@@ -4631,7 +4635,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
         },
         headers=auth_header(member_owner),
     )
-    assert res_create_enroll_forbidden.status_code == 403
+    assert res_create_enroll_pay_forbidden.status_code == 403
 
     res_create_pay_forbidden = await client.post(
         "/api/v1/leads",
@@ -4645,7 +4649,7 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
     )
     assert res_create_pay_forbidden.status_code == 403
 
-    # Member creates a normal lead
+    # Member creates a normal lead and shares EDIT access with shared_editor
     res_lead = await client.post(
         "/api/v1/leads",
         json={"first_name": "Riya", "phone_1": "+919811110003", "status": "Interested"},
@@ -4654,14 +4658,12 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
     assert res_lead.status_code == 201
     lead_id = res_lead.json()["id"]
 
-    # 2. Non-admin owner cannot update status to Enrolled or update payment fields
-    res_patch_enroll_forbidden = await client.patch(
-        f"/api/v1/leads/{lead_id}",
-        json={"status": "Enrolled"},
+    res_share = await client.put(
+        f"/api/v1/leads/{lead_id}/access/{shared_editor.id}",
+        json={"permission": "EDIT"},
         headers=auth_header(member_owner),
     )
-    assert res_patch_enroll_forbidden.status_code == 403
-    assert "Only admins of the system" in res_patch_enroll_forbidden.json()["detail"]
+    assert res_share.status_code in (200, 201)
 
     res_patch_pay_forbidden = await client.patch(
         f"/api/v1/leads/{lead_id}",
@@ -4669,6 +4671,67 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
         headers=auth_header(member_owner),
     )
     assert res_patch_pay_forbidden.status_code == 403
+
+    # 2. Member owner CAN enroll the lead once (without payment details)
+    res_member_enroll = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "Enrolled"},
+        headers=auth_header(member_owner),
+    )
+    assert res_member_enroll.status_code == 200
+    assert res_member_enroll.json()["status"] == "Enrolled"
+
+    # 2b. Once Enrolled, neither the member owner nor shared EDIT user can change status, edit fields, add services, or archive
+    res_member_revert = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "Prospects"},
+        headers=auth_header(member_owner),
+    )
+    assert res_member_revert.status_code == 403
+    assert "Enrolled leads are locked" in res_member_revert.json()["detail"]
+
+    res_member_edit_field = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"email": "riya.updated@example.com"},
+        headers=auth_header(member_owner),
+    )
+    assert res_member_edit_field.status_code == 403
+
+    res_shared_editor_blocked = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "Call Back"},
+        headers=auth_header(shared_editor),
+    )
+    assert res_shared_editor_blocked.status_code == 403
+
+    res_member_service_blocked = await client.post(
+        f"/api/v1/leads/{lead_id}/services",
+        json={"service_name": "Extra Service"},
+        headers=auth_header(member_owner),
+    )
+    assert res_member_service_blocked.status_code == 403
+
+    res_member_archive_blocked = await client.post(
+        f"/api/v1/leads/{lead_id}/archive",
+        headers=auth_header(member_owner),
+    )
+    assert res_member_archive_blocked.status_code == 403
+
+    # 2c. Admin can change status back from Enrolled to Prospects, unlocking member edits again; then test Admin enrollment
+    res_admin_revert = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "Prospects"},
+        headers=auth_header(admin),
+    )
+    assert res_admin_revert.status_code == 200
+    assert res_admin_revert.json()["status"] == "Prospects"
+
+    res_member_edit_after_unlock = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"email": "riya.prospect@example.com"},
+        headers=auth_header(member_owner),
+    )
+    assert res_member_edit_after_unlock.status_code == 200
 
     # 3. Admin enrolling without payment_status gets 422
     res_missing_payment = await client.patch(
@@ -4759,6 +4822,25 @@ async def test_admin_only_enrollment_and_payment_tracking(client: AsyncClient, d
     assert direct_body["payment_remaining_amount"] == 0.0
     assert direct_body["payment_paid_amount"] is None
     assert direct_body["payment_total_amount"] is None
+
+    # 9. Member can create a lead directly as Enrolled without payment fields, and it is immediately locked from edits
+    res_member_direct = await client.post(
+        "/api/v1/leads",
+        json={
+            "first_name": "MemberDirectEnroll",
+            "phone_1": "+919811110005",
+            "status": "Enrolled",
+        },
+        headers=auth_header(member_owner),
+    )
+    assert res_member_direct.status_code == 201
+    member_direct_id = res_member_direct.json()["id"]
+    res_member_direct_edit = await client.patch(
+        f"/api/v1/leads/{member_direct_id}",
+        json={"status": "Interested"},
+        headers=auth_header(member_owner),
+    )
+    assert res_member_direct_edit.status_code == 403
 
     # Verify payment activity logged on timeline
     acts = (

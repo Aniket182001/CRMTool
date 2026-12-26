@@ -110,11 +110,6 @@ function AddLeadModalBody({
       return
     }
 
-    if (status === 'Enrolled' && !isSystemAdmin) {
-      setError('Only admins of the system can create a lead with Enrolled status.')
-      return
-    }
-
     let paymentFields: Pick<
       LeadCreate,
       'payment_status' | 'payment_paid_amount' | 'payment_remaining_amount'
@@ -340,14 +335,11 @@ function AddLeadModalBody({
                 className="te-input w-full rounded-lg border bg-[#FCFCFC] px-3 py-1.5 text-[13px]"
                 style={{ borderColor: 'var(--te-border-subtle)' }}
               >
-                {LEAD_STATUSES.map((item) => {
-                  const restricted = item === 'Enrolled' && !isSystemAdmin
-                  return (
-                    <option key={item} value={item} disabled={restricted}>
-                      {restricted ? `${item} (Admin only)` : item}
-                    </option>
-                  )
-                })}
+                {LEAD_STATUSES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -366,6 +358,14 @@ function AddLeadModalBody({
                 style={{ borderColor: 'var(--te-border-subtle)' }}
               />
             </div>
+
+            {!isSystemAdmin && status === 'Enrolled' && (
+              <div className="sm:col-span-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[12px] text-[#92400E]">
+                One-time action: creating this lead as <strong>Enrolled</strong> immediately locks
+                it from member edits. Only an admin of the system can edit or change its status
+                afterward.
+              </div>
+            )}
 
             {isSystemAdmin && status === 'Enrolled' && (
               <div
